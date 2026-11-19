@@ -28,7 +28,10 @@ func InitDB() *gorm.DB {
 
 	if err != nil {
 		log.Printf("[Database Warning] Could not connect to MySQL (%v). Falling back to SQLite local storage for zero-friction setup.\n", err)
-		sqliteDBPath := "campus_sentinel.db"
+		sqliteDBPath := os.Getenv("SQLITE_PATH")
+		if sqliteDBPath == "" {
+			sqliteDBPath = "campus_sentinel.db"
+		}
 		db, err = gorm.Open(sqlite.Open(sqliteDBPath), &gorm.Config{
 			Logger: logger.Default.LogMode(logger.Warn),
 		})
@@ -44,7 +47,19 @@ func InitDB() *gorm.DB {
 
 	// Run Auto-Migrations
 	log.Println("[Database] Running auto-migrations...")
-	err = db.AutoMigrate(
+	if err := AutoMigrate(db); err != nil {
+		log.Fatalf("[Database Fatal] Auto-migration failed: %v", err)
+	}
+
+	// Seed synthetic demonstration dataset
+	SeedSyntheticData(db)
+
+	return db
+}
+
+// AutoMigrate runs schema auto-migrations for all Campus Sentinel models.
+func AutoMigrate(db *gorm.DB) error {
+	return db.AutoMigrate(
 		&model.User{},
 		&model.Class{},
 		&model.StudentProfile{},
@@ -60,12 +75,4 @@ func InitDB() *gorm.DB {
 		&model.CounselingCase{},
 		&model.AuditLog{},
 	)
-	if err != nil {
-		log.Fatalf("[Database Fatal] Auto-migration failed: %v", err)
-	}
-
-	// Seed synthetic demonstration dataset
-	SeedSyntheticData(db)
-
-	return db
 }

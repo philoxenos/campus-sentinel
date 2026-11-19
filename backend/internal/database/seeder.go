@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"campus-sentinel/backend/internal/model"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -21,54 +20,56 @@ func SeedSyntheticData(db *gorm.DB) {
 
 	log.Println("[Seeder] Populating rich synthetic academic dataset for Grades 7-12...")
 
-	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("Password123!"), bcrypt.DefaultCost)
-	adminHashed, _ := bcrypt.GenerateFromPassword([]byte("AdminPassword123!"), bcrypt.DefaultCost)
-
-	// 1. Staff and Counselors
+	// 1. Staff and Counselors (Authentication handled via Google OAuth + TOTP; passwords omitted)
 	admin := model.User{
-		Email:        "admin@sentinel.edu",
-		PasswordHash: string(adminHashed),
-		Role:         model.RoleAdmin,
-		FirstName:    "System",
-		LastName:     "Administrator",
-		AvatarURL:    "https://api.dicebear.com/7.x/bottts/svg?seed=Admin",
+		Email:       "admin@sentinel.edu",
+		Role:        model.RoleAdmin,
+		FirstName:   "System",
+		LastName:    "Administrator",
+		AvatarURL:   "https://api.dicebear.com/7.x/bottts/svg?seed=Admin",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
-	counselor1 := model.User{
-		Email:        "counselor.santos@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleCounselor,
-		FirstName:    "Maria",
-		LastName:     "Santos",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Maria",
+	counselor := model.User{
+		Email:       "counselor.santos@sentinel.edu",
+		Role:        model.RoleCounselor,
+		FirstName:   "Maria",
+		LastName:    "Santos",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Maria",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
-	counselor2 := model.User{
-		Email:        "counselor.reyes@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleCounselor,
-		FirstName:    "Gabriel",
-		LastName:     "Reyes",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Gabriel",
+	glc := model.User{
+		Email:       "glc.reyes@sentinel.edu",
+		Role:        model.RoleGLC,
+		FirstName:   "Gabriel",
+		LastName:    "Reyes",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Gabriel",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 	teacher1 := model.User{
-		Email:        "adviser.cruz@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleTeacher,
-		FirstName:    "Elena",
-		LastName:     "Cruz",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Elena",
+		Email:       "adviser.cruz@sentinel.edu",
+		Role:        model.RoleTeacher,
+		FirstName:   "Elena",
+		LastName:    "Cruz",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Elena",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 	teacher2 := model.User{
-		Email:        "adviser.delrosario@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleTeacher,
-		FirstName:    "Mark",
-		LastName:     "Del Rosario",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Mark",
+		Email:       "adviser.delrosario@sentinel.edu",
+		Role:        model.RoleTeacher,
+		FirstName:   "Mark",
+		LastName:    "Del Rosario",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Mark",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 
 	db.Create(&admin)
-	db.Create(&counselor1)
-	db.Create(&counselor2)
+	db.Create(&counselor)
+	db.Create(&glc)
 	db.Create(&teacher1)
 	db.Create(&teacher2)
 
@@ -103,48 +104,53 @@ func SeedSyntheticData(db *gorm.DB) {
 	// 3. Students
 	// Student 1: High Risk Story (Juan Dela Cruz)
 	studentJuan := model.User{
-		Email:        "student.juan@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleStudent,
-		FirstName:    "Juan",
-		LastName:     "Dela Cruz",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Juan",
+		Email:       "student.juan@sentinel.edu",
+		Role:        model.RoleStudent,
+		FirstName:   "Juan",
+		LastName:    "Dela Cruz",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Juan",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 	// Student 2: Moderate Risk / Mood Decline Story (Miguel Bautista)
 	studentMiguel := model.User{
-		Email:        "student.miguel@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleStudent,
-		FirstName:    "Miguel",
-		LastName:     "Bautista",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Miguel",
+		Email:       "student.miguel@sentinel.edu",
+		Role:        model.RoleStudent,
+		FirstName:   "Miguel",
+		LastName:    "Bautista",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Miguel",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 	// Student 3: Low Risk / Positive Story (Althea Mendoza)
 	studentAlthea := model.User{
-		Email:        "student.althea@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleStudent,
-		FirstName:    "Althea",
-		LastName:     "Mendoza",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Althea",
+		Email:       "student.althea@sentinel.edu",
+		Role:        model.RoleStudent,
+		FirstName:   "Althea",
+		LastName:    "Mendoza",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Althea",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 	// Student 4: Bea Garcia
 	studentBea := model.User{
-		Email:        "student.bea@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleStudent,
-		FirstName:    "Bea",
-		LastName:     "Garcia",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Bea",
+		Email:       "student.bea@sentinel.edu",
+		Role:        model.RoleStudent,
+		FirstName:   "Bea",
+		LastName:    "Garcia",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Bea",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 	// Student 5: Paolo Ramos
 	studentPaolo := model.User{
-		Email:        "student.paolo@sentinel.edu",
-		PasswordHash: string(hashedPassword),
-		Role:         model.RoleStudent,
-		FirstName:    "Paolo",
-		LastName:     "Ramos",
-		AvatarURL:    "https://api.dicebear.com/7.x/avataaars/svg?seed=Paolo",
+		Email:       "student.paolo@sentinel.edu",
+		Role:        model.RoleStudent,
+		FirstName:   "Paolo",
+		LastName:    "Ramos",
+		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Paolo",
+		TOTPEnabled: false,
+		IsActive:    true,
 	}
 
 	db.Create(&studentJuan)
@@ -159,42 +165,42 @@ func SeedSyntheticData(db *gorm.DB) {
 		StudentIDNumber:     "UPIS-2026-901",
 		ClassID:             classG9.ID,
 		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor1.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 	db.Create(&model.StudentProfile{
 		UserID:              studentMiguel.ID,
 		StudentIDNumber:     "UPIS-2026-902",
 		ClassID:             classG9.ID,
 		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor1.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 	db.Create(&model.StudentProfile{
 		UserID:              studentAlthea.ID,
 		StudentIDNumber:     "UPIS-2026-903",
 		ClassID:             classG9.ID,
 		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor1.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 	db.Create(&model.StudentProfile{
 		UserID:              studentBea.ID,
 		StudentIDNumber:     "UPIS-2026-1001",
 		ClassID:             classG10.ID,
 		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor2.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 	db.Create(&model.StudentProfile{
 		UserID:              studentPaolo.ID,
 		StudentIDNumber:     "UPIS-2026-1002",
 		ClassID:             classG10.ID,
 		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor2.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 
 	// 4. Daily Mood Check-Ins for Past 14 Days
 	today := time.Now()
 	for i := 13; i >= 0; i-- {
 		d := today.AddDate(0, 0, -i).Format("2006-01-02")
-		
+
 		// Althea: Consistently happy/good (4-5)
 		db.Create(&model.DailyMood{
 			StudentID: studentAlthea.ID,
@@ -291,7 +297,7 @@ func SeedSyntheticData(db *gorm.DB) {
 		Urgency:             "CRITICAL_IMMEDIATE",
 		Narrative:           "Heard Juan whispering with an older peer about bringing a knife to campus after a fight outside.",
 		Status:              "INVESTIGATING",
-		AssignedCounselorID: &counselor1.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 	db.Create(&model.IncidentReport{
 		TrackingCode:        "CS-2026-8812",
@@ -303,7 +309,7 @@ func SeedSyntheticData(db *gorm.DB) {
 		Urgency:             "ELEVATED",
 		Narrative:           "Student was observed cornering Grade 7 students and demanding lunch money repeatedly.",
 		Status:              "SUBSTANTIATED",
-		AssignedCounselorID: &counselor2.ID,
+		AssignedCounselorID: &counselor.ID,
 	})
 
 	// 8. Kudos Wall Posts
@@ -332,7 +338,7 @@ func SeedSyntheticData(db *gorm.DB) {
 	// 9. Vent Space Thread & Messages (Miguel with Counselor Santos)
 	threadMiguel := model.VentThread{
 		StudentID:         studentMiguel.ID,
-		CounselorID:       counselor1.ID,
+		CounselorID:       counselor.ID,
 		ComfortPreference: "INSPIRATIONAL_QUOTE",
 		Status:            "COUNSELOR_REPLIED",
 	}
@@ -346,7 +352,7 @@ func SeedSyntheticData(db *gorm.DB) {
 	})
 	db.Create(&model.VentMessage{
 		ThreadID:  threadMiguel.ID,
-		SenderID:  counselor1.ID,
+		SenderID:  counselor.ID,
 		Message:   "Hello Miguel. Thank you so much for reaching out to me here. It takes real courage to share how you feel. You are not alone, and we can work through this step by step. Would you be comfortable stopping by the Guidance Office tomorrow during recess for a light chat?",
 		CreatedAt: today.AddDate(0, 0, -2),
 	})
@@ -368,7 +374,7 @@ func SeedSyntheticData(db *gorm.DB) {
 	// 11. Counseling Case (Juan Dela Cruz)
 	db.Create(&model.CounselingCase{
 		StudentID:         studentJuan.ID,
-		CounselorID:       counselor1.ID,
+		CounselorID:       counselor.ID,
 		CaseTitle:         "High Risk Escalation: Aggression & Threat Report",
 		Stage:             "SWC_REFERRED",
 		ConfidentialNotes: "Student attended initial intake. Notified homeroom adviser and scheduled parent conference for Friday. Case referred to Student Welfare Committee (SWC) regarding weapon threat investigation.",
@@ -435,8 +441,8 @@ func SeedSyntheticData(db *gorm.DB) {
 
 	// 13. Audit Log Entries
 	db.Create(&model.AuditLog{
-		ActorID:        &counselor1.ID,
-		ActorEmail:     counselor1.Email,
+		ActorID:        &counselor.ID,
+		ActorEmail:     counselor.Email,
 		ActorRole:      "COUNSELOR",
 		ActionType:     "VIEW_STUDENT_RECORD",
 		TargetResource: "StudentProfile",
@@ -454,7 +460,7 @@ func SeedSyntheticData(db *gorm.DB) {
 		TargetResource: "Auth",
 		IPAddress:      "127.0.0.1",
 		UserAgent:      "Mozilla/5.0",
-		Metadata:       `{"method": "local_super_admin"}`,
+		Metadata:       `{"method": "google_oauth"}`,
 		CreatedAt:      today,
 	})
 
