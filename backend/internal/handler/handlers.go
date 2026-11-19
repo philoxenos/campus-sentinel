@@ -188,16 +188,18 @@ func DemoSwitch(c *gin.Context) {
 	var targetEmail string
 
 	switch roleKey {
-	case "super_admin":
+	case "super_admin", "admin":
 		targetEmail = "admin@sentinel.edu"
 	case "counselor":
 		targetEmail = "counselor.santos@sentinel.edu"
+	case "glc":
+		targetEmail = "glc.reyes@sentinel.edu"
 	case "teacher":
 		targetEmail = "adviser.cruz@sentinel.edu"
+	case "student", "student_miguel":
+		targetEmail = "student.miguel@sentinel.edu"
 	case "student_juan":
 		targetEmail = "student.juan@sentinel.edu"
-	case "student_miguel":
-		targetEmail = "student.miguel@sentinel.edu"
 	case "student_althea":
 		targetEmail = "student.althea@sentinel.edu"
 	default:

@@ -10,10 +10,14 @@ import { AdminPortal } from './pages/AdminPortal';
 import { PublicConcernPage } from './pages/PublicConcernPage';
 import { api, getAuthToken, setAuthToken, removeAuthToken } from './services/api';
 import type { User, Role } from './types';
+import { normalizeRole } from './types';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [currentRole, setCurrentRole] = useState<Role>('PUBLIC');
+  const [isAdminSession, setIsAdminSession] = useState<boolean>(() => {
+    return sessionStorage.getItem('campus_sentinel_admin_session') === 'true';
+  });
   const [isPublicMode, setIsPublicMode] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,10 +31,18 @@ export function App() {
     if (token) {
       try {
         const user = await api.getMe();
-        setCurrentUser(user);
-        setCurrentRole(user.role);
+        const role = normalizeRole(user.role);
+        const mappedUser = { ...user, role };
+        setCurrentUser(mappedUser);
+        setCurrentRole(role);
+        if (role === 'ADMIN') {
+          setIsAdminSession(true);
+          sessionStorage.setItem('campus_sentinel_admin_session', 'true');
+        }
       } catch (err) {
         removeAuthToken();
+        sessionStorage.removeItem('campus_sentinel_admin_session');
+        setIsAdminSession(false);
         setCurrentUser(null);
         setCurrentRole('PUBLIC');
       }
@@ -55,25 +67,64 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const handleViewAsRole = async (targetRole: Role) => {
+    setIsPublicMode(false);
+    const roleKeyMap: Record<Role, string> = {
+      ADMIN: 'admin',
+      COUNSELOR: 'counselor',
+      GLC: 'glc',
+      TEACHER: 'teacher',
+      STUDENT: 'student',
+      PUBLIC: 'public',
+    };
+
+    const roleKey = roleKeyMap[targetRole] || 'admin';
+    try {
+      const res = await api.demoSwitch(roleKey);
+      setAuthToken(res.token);
+      const mappedRole = normalizeRole(res.user.role);
+      const updatedUser = { ...res.user, role: mappedRole };
+      setCurrentUser(updatedUser);
+      setCurrentRole(mappedRole);
+      handleShowToast(
+        `Viewing portal as ${mappedRole}: ${updatedUser.first_name} ${updatedUser.last_name}`,
+        'success',
+        'Role Perspective'
+      );
+    } catch (err: any) {
+      // Graceful fallback: switch role perspective client-side
+      setCurrentRole(targetRole);
+      handleShowToast(`Viewing portal as ${targetRole}`, 'warning', 'Role Perspective');
+    }
+  };
+
   const handleRoleSwitch = async (roleKey: string) => {
     setIsPublicMode(false);
     try {
       const res = await api.demoSwitch(roleKey);
       setAuthToken(res.token);
-      setCurrentUser(res.user);
-      setCurrentRole(res.user.role);
+      const mappedRole = normalizeRole(res.user.role);
+      const updatedUser = { ...res.user, role: mappedRole };
+      setCurrentUser(updatedUser);
+      setCurrentRole(mappedRole);
+      if (mappedRole === 'ADMIN') {
+        setIsAdminSession(true);
+        sessionStorage.setItem('campus_sentinel_admin_session', 'true');
+      }
       handleShowToast(
-        `Switched to demo persona: ${res.user.first_name} ${res.user.last_name} (${res.user.role})`,
+        `Switched to persona: ${res.user.first_name} ${res.user.last_name} (${mappedRole})`,
         'success',
-        'Demo Persona Switch'
+        'Persona Switch'
       );
     } catch (err: any) {
-      handleShowToast(err.message || 'Failed to switch demo persona', 'error');
+      handleShowToast(err.message || 'Failed to switch persona', 'error');
     }
   };
 
   const handleLogout = () => {
     removeAuthToken();
+    sessionStorage.removeItem('campus_sentinel_admin_session');
+    setIsAdminSession(false);
     setCurrentUser(null);
     setCurrentRole('PUBLIC');
     setIsPublicMode(false);
@@ -95,6 +146,8 @@ export function App() {
         <Navbar
           currentUser={currentUser}
           currentRole="PUBLIC"
+          isAdminSession={isAdminSession}
+          onViewAsRole={handleViewAsRole}
           onRoleSwitch={handleRoleSwitch}
           onLogout={handleLogout}
           onNavigatePublic={() => setIsPublicMode(true)}
@@ -115,14 +168,22 @@ export function App() {
         <Navbar
           currentUser={null}
           currentRole="PUBLIC"
+          isAdminSession={false}
+          onViewAsRole={handleViewAsRole}
           onRoleSwitch={handleRoleSwitch}
           onLogout={handleLogout}
           onNavigatePublic={() => setIsPublicMode(true)}
         />
         <LoginPage
           onLoginSuccess={(user) => {
-            setCurrentUser(user);
-            setCurrentRole(user.role);
+            const role = normalizeRole(user.role);
+            const mappedUser = { ...user, role };
+            setCurrentUser(mappedUser);
+            setCurrentRole(role);
+            if (role === 'ADMIN') {
+              setIsAdminSession(true);
+              sessionStorage.setItem('campus_sentinel_admin_session', 'true');
+            }
           }}
           onNavigatePublic={() => setIsPublicMode(true)}
           onShowToast={handleShowToast}
@@ -134,10 +195,12 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-900">
-      {/* Universal Header with Compliance Banner & Role Controls */}
+      {/* Universal Header with Campus Branding & Role Controls */}
       <Navbar
         currentUser={currentUser}
         currentRole={currentRole}
+        isAdminSession={isAdminSession}
+        onViewAsRole={handleViewAsRole}
         onRoleSwitch={handleRoleSwitch}
         onLogout={handleLogout}
         onNavigatePublic={() => setIsPublicMode(true)}
@@ -157,7 +220,7 @@ export function App() {
           <CounselorPortal currentUser={currentUser} onShowToast={handleShowToast} />
         )}
 
-        {currentRole === 'SUPER_ADMIN' && (
+        {currentRole === 'ADMIN' && (
           <AdminPortal currentUser={currentUser} onShowToast={handleShowToast} />
         )}
       </main>

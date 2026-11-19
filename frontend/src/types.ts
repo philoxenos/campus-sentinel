@@ -1,4 +1,18 @@
-export type Role = 'STUDENT' | 'TEACHER' | 'COUNSELOR' | 'GLC' | 'SUPER_ADMIN' | 'PUBLIC';
+export type Role = 'STUDENT' | 'TEACHER' | 'COUNSELOR' | 'GLC' | 'ADMIN' | 'PUBLIC';
+
+/**
+ * Normalizes any legacy or external role string to one of the 5 canonical roles.
+ * E.g., SUPER_ADMIN -> ADMIN.
+ */
+export function normalizeRole(role: string | undefined | null): Role {
+  if (!role) return 'PUBLIC';
+  const upper = role.toUpperCase();
+  if (upper === 'SUPER_ADMIN' || upper === 'ADMINISTRATOR') return 'ADMIN';
+  if (['STUDENT', 'TEACHER', 'COUNSELOR', 'GLC', 'ADMIN', 'PUBLIC'].includes(upper)) {
+    return upper as Role;
+  }
+  return 'PUBLIC';
+}
 
 export interface User {
   id: number;

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import type { User, AuditLog } from '../types';
+import { normalizeRole } from '../types';
 
 interface AdminPortalProps {
   currentUser: User;
@@ -244,7 +245,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                         <td className="p-3 text-slate-600 font-mono text-[11px]">{u.email}</td>
                         <td className="p-3">
                           <select
-                            value={u.role}
+                            value={normalizeRole(u.role)}
                             disabled={!isActive}
                             onChange={(e) => handleRoleChange(u.id, e.target.value)}
                             className="p-1.5 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-rose-500 focus:outline-hidden disabled:bg-slate-100 disabled:text-slate-400"
@@ -253,7 +254,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                             <option value="TEACHER">Teacher / Adviser</option>
                             <option value="COUNSELOR">Guidance Counselor</option>
                             <option value="GLC">Grade Level Coord (GLC)</option>
-                            <option value="SUPER_ADMIN">Super Administrator</option>
+                            <option value="ADMIN">Administrator</option>
                           </select>
                         </td>
                         <td className="p-3 text-slate-500">
