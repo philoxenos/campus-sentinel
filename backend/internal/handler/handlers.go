@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -14,54 +15,11 @@ import (
 	"campus-sentinel/backend/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // -------------------------------------------------------------
 // Authentication Handlers
 // -------------------------------------------------------------
-
-type LoginRequest struct {
-	Email    string `json:"email" binding:"required"`
-	Password string `json:"password" binding:"required"`
-}
-
-func Login(c *gin.Context) {
-	var req LoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Email and password are required"})
-		return
-	}
-
-	var user model.User
-	if err := database.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid email or credentials"})
-		return
-	}
-
-	if !user.IsActive {
-		c.JSON(http.StatusForbidden, gin.H{"error": "This account has been deactivated. Please contact the administrator."})
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid email or password"})
-		return
-	}
-
-	token, err := middleware.GenerateJWT(user)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate authorization token"})
-		return
-	}
-
-	middleware.LogAuditAction(c, "LOGIN", "Auth", &user.ID, fmt.Sprintf("Logged in via password: %s", user.Email))
-
-	c.JSON(http.StatusOK, gin.H{
-		"token": token,
-		"user":  user,
-	})
-}
 
 type GoogleAuthRequest struct {
 	Email     string `json:"email" binding:"required"`
@@ -71,8 +29,8 @@ type GoogleAuthRequest struct {
 	AvatarURL string `json:"avatar_url"`
 }
 
-// GoogleAuth handles Google OAuth sign-in. Per user requirement:
-// "Not locked on specific domain, any google account will do as long as it is registered in the website under user management."
+// GoogleAuth handles Google OAuth sign-in and initiates TOTP MFA verification.
+// Per user requirement: any Google account registered in user management can sign in.
 func GoogleAuth(c *gin.Context) {
 	var req GoogleAuthRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -83,13 +41,13 @@ func GoogleAuth(c *gin.Context) {
 	var user model.User
 	if err := database.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": "This Google account is not pre-registered in the school directory. Please contact the System Administrator to enroll your account.",
+			"error": "This account is not registered in the school directory. Please contact an Administrator.",
 		})
 		return
 	}
 
 	if !user.IsActive {
-		c.JSON(http.StatusForbidden, gin.H{"error": "This account has been deactivated. Please contact the administrator."})
+		c.JSON(http.StatusForbidden, gin.H{"error": "This account has been deactivated."})
 		return
 	}
 
@@ -102,17 +60,125 @@ func GoogleAuth(c *gin.Context) {
 	}
 	database.DB.Save(&user)
 
-	token, err := middleware.GenerateJWT(user)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate token"})
+	ticket := uuid.New().String()
+
+	if user.TOTPEnabled {
+		ticketData := database.MFATicketData{
+			UserID:     user.ID,
+			Email:      user.Email,
+			Role:       user.Role,
+			IsNewSetup: false,
+		}
+		if err := database.SetMFATicket(ticket, ticketData, 5*time.Minute); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create MFA session"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"mfa_required": true,
+			"mfa_ticket":   ticket,
+			"enrolled":     true,
+			"email":        user.Email,
+		})
 		return
 	}
 
-	middleware.LogAuditAction(c, "LOGIN", "Auth", &user.ID, fmt.Sprintf("Google OAuth sign-in: %s", user.Email))
+	// First-time setup: generate TOTP secret and provisioning URI
+	secret, otpauthURL, err := service.GenerateTOTPSecret(user.Email)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate TOTP secret"})
+		return
+	}
+
+	ticketData := database.MFATicketData{
+		UserID:        user.ID,
+		Email:         user.Email,
+		Role:          user.Role,
+		PendingSecret: secret,
+		IsNewSetup:    true,
+	}
+	if err := database.SetMFATicket(ticket, ticketData, 5*time.Minute); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create MFA session"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"mfa_required": true,
+		"mfa_ticket":   ticket,
+		"enrolled":     false,
+		"secret":       secret,
+		"otpauth_url":  otpauthURL,
+		"email":        user.Email,
+	})
+}
+
+type MFAVerifyRequest struct {
+	MFATicket string `json:"mfa_ticket" binding:"required"`
+	TOTPCode  string `json:"totp_code" binding:"required"`
+}
+
+// MFAVerify validates the TOTP rolling code against the MFA ticket.
+func MFAVerify(c *gin.Context) {
+	var req MFAVerifyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "mfa_ticket and totp_code are required"})
+		return
+	}
+
+	ticketData, err := database.GetMFATicket(req.MFATicket)
+	if err != nil || ticketData == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "MFA session expired. Please sign in again."})
+		return
+	}
+
+	var user model.User
+	if err := database.DB.Preload("StudentProfile.Class").First(&user, ticketData.UserID).Error; err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User account no longer found"})
+		return
+	}
+
+	if !user.IsActive {
+		c.JSON(http.StatusForbidden, gin.H{"error": "This account has been deactivated."})
+		return
+	}
+
+	if ticketData.IsNewSetup {
+		if !service.ValidateTOTP(req.TOTPCode, ticketData.PendingSecret) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid 6-digit code. Please check Google Authenticator."})
+			return
+		}
+		user.TOTPSecret = ticketData.PendingSecret
+		user.TOTPEnabled = true
+		if err := database.DB.Save(&user).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update MFA settings"})
+			return
+		}
+	} else {
+		if !service.ValidateTOTP(req.TOTPCode, user.TOTPSecret) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid 6-digit code. Please check Google Authenticator."})
+			return
+		}
+	}
+
+	_ = database.DeleteMFATicket(req.MFATicket)
+
+	token, err := middleware.GenerateJWT(user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate session token"})
+		return
+	}
+
+	middleware.LogAuditAction(c, "MFA_LOGIN", "Auth", &user.ID, fmt.Sprintf("Logged in via Google + TOTP MFA: %s", user.Email))
 
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user":  user,
+	})
+}
+
+// GetAuthConfig provides public OAuth configuration such as Google Client ID.
+func GetAuthConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"google_client_id": os.Getenv("GOOGLE_CLIENT_ID"),
 	})
 }
 
@@ -981,6 +1047,77 @@ func UpdateUserStatus(c *gin.Context) {
 
 	middleware.LogAuditAction(c, actionType, "User", &user.ID, fmt.Sprintf("%s account for user: %s %s (%s)", statusStr, user.FirstName, user.LastName, user.Email))
 	c.JSON(http.StatusOK, user)
+}
+
+type CreateUserRequest struct {
+	Email     string     `json:"email" binding:"required"`
+	FirstName string     `json:"first_name" binding:"required"`
+	LastName  string     `json:"last_name" binding:"required"`
+	Role      model.Role `json:"role" binding:"required"`
+}
+
+// CreateUser enrolls a new user into the directory (Admin only).
+func CreateUser(c *gin.Context) {
+	var req CreateUserRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Email, first name, last name, and role are required"})
+		return
+	}
+
+	var existing model.User
+	if err := database.DB.Where("email = ?", req.Email).First(&existing).Error; err == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A user with this email address already exists"})
+		return
+	}
+
+	newUser := model.User{
+		Email:       req.Email,
+		FirstName:   req.FirstName,
+		LastName:    req.LastName,
+		Role:        req.Role,
+		IsActive:    true,
+		TOTPEnabled: false,
+	}
+
+	if err := database.DB.Create(&newUser).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user account"})
+		return
+	}
+
+	middleware.LogAuditAction(c, "CREATE_USER", "User", &newUser.ID, fmt.Sprintf("Admin enrolled new user: %s (%s)", newUser.Email, newUser.Role))
+	c.JSON(http.StatusCreated, gin.H{
+		"message": "User enrolled successfully",
+		"user":    newUser,
+	})
+}
+
+// ResetUserMFA resets a user's TOTP configuration (Admin only).
+func ResetUserMFA(c *gin.Context) {
+	idParam := c.Param("id")
+	uid, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+
+	var user model.User
+	if err := database.DB.First(&user, uint(uid)).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+
+	user.TOTPSecret = ""
+	user.TOTPEnabled = false
+	if err := database.DB.Save(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset MFA"})
+		return
+	}
+
+	middleware.LogAuditAction(c, "RESET_MFA", "User", &user.ID, fmt.Sprintf("Reset TOTP MFA credentials for user: %s", user.Email))
+	c.JSON(http.StatusOK, gin.H{
+		"message": "TOTP MFA reset successfully",
+		"user":    user,
+	})
 }
 
 func GetAuditLogs(c *gin.Context) {

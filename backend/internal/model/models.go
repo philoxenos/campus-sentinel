@@ -24,6 +24,8 @@ type User struct {
 	LastName     string    `gorm:"size:100;not null" json:"last_name"`
 	AvatarURL    string    `gorm:"size:500" json:"avatar_url"`
 	IsActive     bool      `gorm:"default:true" json:"is_active"`
+	TOTPSecret   string    `gorm:"size:64" json:"-"`
+	TOTPEnabled  bool      `gorm:"default:false" json:"totp_enabled"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 

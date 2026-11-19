@@ -44,8 +44,9 @@ func main() {
 		// 1. Public Authentication Endpoints
 		auth := api.Group("/auth")
 		{
-			auth.POST("/login", handler.Login)
 			auth.POST("/google", handler.GoogleAuth)
+			auth.POST("/mfa-verify", handler.MFAVerify)
+			auth.GET("/config", handler.GetAuthConfig)
 			auth.GET("/demo-switch", handler.DemoSwitch)
 		}
 
@@ -117,6 +118,8 @@ func main() {
 			admin.Use(middleware.RequireRole(model.RoleAdmin))
 			{
 				admin.GET("/users", handler.GetUsers)
+				admin.POST("/users", handler.CreateUser)
+				admin.POST("/users/:id/reset-mfa", handler.ResetUserMFA)
 				admin.PUT("/users/:id/role", handler.UpdateUserRole)
 				admin.PUT("/users/:id/status", handler.UpdateUserStatus)
 				admin.GET("/audit-logs", handler.GetAuditLogs)
