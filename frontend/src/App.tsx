@@ -38,8 +38,11 @@ export function App() {
         if (role === 'ADMIN') {
           setIsAdminSession(true);
           sessionStorage.setItem('campus_sentinel_admin_session', 'true');
+        } else {
+          setIsAdminSession(false);
+          sessionStorage.removeItem('campus_sentinel_admin_session');
         }
-      } catch (err) {
+      } catch {
         removeAuthToken();
         sessionStorage.removeItem('campus_sentinel_admin_session');
         setIsAdminSession(false);
@@ -110,6 +113,9 @@ export function App() {
       if (mappedRole === 'ADMIN') {
         setIsAdminSession(true);
         sessionStorage.setItem('campus_sentinel_admin_session', 'true');
+      } else {
+        setIsAdminSession(false);
+        sessionStorage.removeItem('campus_sentinel_admin_session');
       }
       handleShowToast(
         `Switched to persona: ${res.user.first_name} ${res.user.last_name} (${mappedRole})`,
@@ -183,6 +189,9 @@ export function App() {
             if (role === 'ADMIN') {
               setIsAdminSession(true);
               sessionStorage.setItem('campus_sentinel_admin_session', 'true');
+            } else {
+              setIsAdminSession(false);
+              sessionStorage.removeItem('campus_sentinel_admin_session');
             }
           }}
           onNavigatePublic={() => setIsPublicMode(true)}

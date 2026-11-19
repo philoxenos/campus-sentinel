@@ -46,6 +46,7 @@ func main() {
 		{
 			auth.POST("/google", handler.GoogleAuth)
 			auth.POST("/mfa-verify", handler.MFAVerify)
+			auth.POST("/mfa/verify", handler.MFAVerify)
 			auth.GET("/config", handler.GetAuthConfig)
 			auth.GET("/demo-switch", handler.DemoSwitch)
 		}

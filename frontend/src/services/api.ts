@@ -1,3 +1,5 @@
+import type { User, Role } from '../types';
+
 const API_BASE = '/api';
 
 export function getAuthToken(): string | null {
@@ -38,16 +40,42 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const api = {
   // Auth
-  login: (data: { email: string; password: string }) =>
-    request<{ token: string; user: any }>('/auth/login', {
+  getAuthConfig: (): Promise<{ google_client_id: string }> =>
+    request<{ google_client_id: string }>('/auth/config'),
+
+  googleAuth: (payload: {
+    email: string;
+    google_id?: string;
+    first_name?: string;
+    last_name?: string;
+    avatar_url?: string;
+  }): Promise<{
+    mfa_required: boolean;
+    mfa_ticket: string;
+    enrolled: boolean;
+    secret?: string;
+    otpauth_url?: string;
+    email: string;
+  }> =>
+    request<{
+      mfa_required: boolean;
+      mfa_ticket: string;
+      enrolled: boolean;
+      secret?: string;
+      otpauth_url?: string;
+      email: string;
+    }>('/auth/google', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     }),
 
-  googleAuth: (data: { email: string; google_id?: string; first_name: string; last_name: string; avatar_url?: string }) =>
-    request<{ token: string; user: any }>('/auth/google', {
+  verifyMFA: (payload: {
+    mfa_ticket: string;
+    totp_code: string;
+  }): Promise<{ token: string; user: User }> =>
+    request<{ token: string; user: User }>('/auth/mfa-verify', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     }),
 
   demoSwitch: (role: string) =>
@@ -149,6 +177,17 @@ export const api = {
 
   // Admin
   getUsers: () => request<any[]>('/users'),
+  createUser: async (payload: { email: string; first_name: string; last_name: string; role: Role }): Promise<User> => {
+    const res = await request<{ user?: User; message?: string } & User>('/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.user || (res as unknown as User);
+  },
+  resetUserMFA: (userId: number): Promise<{ message: string }> =>
+    request<{ message: string }>(`/users/${userId}/reset-mfa`, {
+      method: 'POST',
+    }),
   updateUserRole: (id: number, role: string) =>
     request<any>(`/users/${id}/role`, {
       method: 'PUT',
