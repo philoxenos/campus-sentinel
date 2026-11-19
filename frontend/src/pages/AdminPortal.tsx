@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Users, ShieldCheck, Activity, Search, RefreshCw, 
-  UserX, UserCheck, AlertTriangle, CheckCircle2 
+  UserX, UserCheck, AlertTriangle, CheckCircle2, Plus, KeyRound 
 } from 'lucide-react';
 import { api } from '../services/api';
-import type { User, AuditLog } from '../types';
+import type { User, AuditLog, Role } from '../types';
 import { normalizeRole } from '../types';
 
 interface AdminPortalProps {
@@ -22,6 +22,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
   // Deactivation / Activation confirmation modal
   const [pendingStatusUser, setPendingStatusUser] = useState<User | null>(null);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+
+  // Enroll User Modal
+  const [showEnrollModal, setShowEnrollModal] = useState(false);
+  const [enrollEmail, setEnrollEmail] = useState('');
+  const [enrollFirstName, setEnrollFirstName] = useState('');
+  const [enrollLastName, setEnrollLastName] = useState('');
+  const [enrollRole, setEnrollRole] = useState<Role>('STUDENT');
+  const [isEnrolling, setIsEnrolling] = useState(false);
+  const [resettingMfaUserId, setResettingMfaUserId] = useState<number | null>(null);
 
   useEffect(() => {
     loadData();
@@ -74,6 +83,61 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
       onShowToast(err.message || 'Failed to update account status', 'error');
     } finally {
       setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleEnrollUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!enrollEmail.trim() || !enrollFirstName.trim() || !enrollLastName.trim()) {
+      onShowToast('Please fill in all required fields (Email, First Name, Last Name).', 'error');
+      return;
+    }
+
+    setIsEnrolling(true);
+    try {
+      const newUser = await api.createUser({
+        email: enrollEmail.trim().toLowerCase(),
+        first_name: enrollFirstName.trim(),
+        last_name: enrollLastName.trim(),
+        role: enrollRole,
+      });
+
+      setUsers(prev => [newUser, ...prev.filter(u => u.id !== newUser.id)]);
+      onShowToast(
+        `User ${newUser.first_name} ${newUser.last_name} enrolled successfully with role ${newUser.role}.`,
+        'success',
+        'User Enrolled'
+      );
+      setEnrollEmail('');
+      setEnrollFirstName('');
+      setEnrollLastName('');
+      setEnrollRole('STUDENT');
+      setShowEnrollModal(false);
+
+      const updatedLogs = await api.getAuditLogs();
+      setAuditLogs(updatedLogs);
+    } catch (err: any) {
+      onShowToast(err.message || 'Failed to enroll user', 'error');
+    } finally {
+      setIsEnrolling(false);
+    }
+  };
+
+  const handleResetMFA = async (targetUser: User) => {
+    setResettingMfaUserId(targetUser.id);
+    try {
+      await api.resetUserMFA(targetUser.id);
+      onShowToast(
+        `MFA has been reset for ${targetUser.first_name} ${targetUser.last_name}. They will scan a new QR code on their next login.`,
+        'success',
+        'MFA Reset'
+      );
+      const updatedLogs = await api.getAuditLogs();
+      setAuditLogs(updatedLogs);
+    } catch (err: any) {
+      onShowToast(err.message || 'Failed to reset MFA', 'error');
+    } finally {
+      setResettingMfaUserId(null);
     }
   };
 
@@ -198,6 +262,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
                 />
               </div>
+
+              <button
+                onClick={() => setShowEnrollModal(true)}
+                className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center justify-center gap-2 shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Enroll User</span>
+              </button>
             </div>
           </div>
 
@@ -253,8 +325,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                             <option value="STUDENT">Student</option>
                             <option value="TEACHER">Teacher / Adviser</option>
                             <option value="COUNSELOR">Guidance Counselor</option>
-                            <option value="GLC">Grade Level Coord (GLC)</option>
-                            <option value="ADMIN">Administrator</option>
+                            <option value="GLC">Grade Level Coordinator (GLC)</option>
+                            <option value="ADMIN">System Administrator (Developer)</option>
                           </select>
                         </td>
                         <td className="p-3 text-slate-500">
@@ -278,27 +350,38 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                           )}
                         </td>
                         <td className="p-3 text-right">
-                          {isSelf ? (
-                            <span className="text-[10px] text-slate-400 italic">Self Account</span>
-                          ) : isActive ? (
+                          <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => setPendingStatusUser(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition"
-                              title="Disable / deactivate this user account"
+                              onClick={() => handleResetMFA(u)}
+                              disabled={resettingMfaUserId === u.id || !isActive}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition disabled:opacity-50"
+                              title="Reset Authenticator MFA"
                             >
-                              <UserX className="w-3.5 h-3.5" />
-                              <span>Deactivate</span>
+                              <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                              <span>{resettingMfaUserId === u.id ? 'Resetting...' : 'Reset MFA'}</span>
                             </button>
-                          ) : (
-                            <button
-                              onClick={() => setPendingStatusUser(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition"
-                              title="Reactivate this user account"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              <span>Activate</span>
-                            </button>
-                          )}
+                            {isSelf ? (
+                              <span className="text-[10px] text-slate-400 italic">Self Account</span>
+                            ) : isActive ? (
+                              <button
+                                onClick={() => setPendingStatusUser(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition"
+                                title="Disable / deactivate this user account"
+                              >
+                                <UserX className="w-3.5 h-3.5" />
+                                <span>Deactivate</span>
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setPendingStatusUser(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition"
+                                title="Reactivate this user account"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>Activate</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -425,6 +508,123 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                 )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Enroll User */}
+      {showEnrollModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5 animate-in fade-in duration-200">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                  <Plus className="w-5 h-5 text-rose-600" />
+                  <span>Enroll New User</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Provision an institutional user account with assigned role permissions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEnrollModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleEnrollUser} className="space-y-4 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Google Workspace / Institutional Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="e.g. user@upis.edu.ph"
+                  value={enrollEmail}
+                  onChange={(e) => setEnrollEmail(e.target.value)}
+                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    First Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="First name"
+                    value={enrollFirstName}
+                    onChange={(e) => setEnrollFirstName(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Last Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Last name"
+                    value={enrollLastName}
+                    onChange={(e) => setEnrollLastName(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Role (RBAC) *
+                </label>
+                <select
+                  value={enrollRole}
+                  onChange={(e) => setEnrollRole(e.target.value as Role)}
+                  className="w-full p-2.5 rounded-xl border border-slate-200 font-semibold focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
+                >
+                  <option value="STUDENT">Student</option>
+                  <option value="TEACHER">Teacher / Adviser</option>
+                  <option value="COUNSELOR">Guidance Counselor</option>
+                  <option value="GLC">Grade Level Coordinator (GLC)</option>
+                  <option value="ADMIN">System Administrator (Developer)</option>
+                </select>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500 leading-relaxed">
+                ℹ️ Once enrolled, this user can sign in using Google OAuth. MFA Authenticator registration will be initiated on first login.
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={isEnrolling}
+                  onClick={() => setShowEnrollModal(false)}
+                  className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold rounded-xl transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isEnrolling}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5"
+                >
+                  {isEnrolling ? (
+                    <span>Enrolling...</span>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Enroll User</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

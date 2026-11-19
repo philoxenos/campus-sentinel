@@ -12,6 +12,7 @@ interface CounselorPortalProps {
 }
 
 export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, onShowToast }) => {
+  const isCounselor = currentUser.role === 'COUNSELOR';
   const [activeTab, setActiveTab] = useState<'matrix' | 'incidents' | 'cases' | 'moods'>('matrix');
 
   // Stats & Matrix
@@ -41,15 +42,21 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
   const [moodFilter, setMoodFilter] = useState<'all' | 'distress'>('all');
 
   useEffect(() => {
+    if (!isCounselor && activeTab === 'incidents') {
+      setActiveTab('matrix');
+    }
+  }, [isCounselor, activeTab]);
+
+  useEffect(() => {
     loadDashboardData();
-  }, []);
+  }, [isCounselor]);
 
   const loadDashboardData = async () => {
     try {
       const [statsData, matrixData, incData, casesData, moodsData] = await Promise.all([
         api.getDashboardStats().catch(() => ({})),
         api.getRiskMatrix().catch(() => []),
-        api.getIncidents().catch(() => []),
+        isCounselor ? api.getIncidents().catch(() => []) : Promise.resolve([]),
         api.getCases().catch(() => []),
         api.getRecentMoodLogs().catch(() => []),
       ]);
@@ -207,11 +214,19 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
             <div className="text-[10px] text-amber-600 font-medium mt-0.5">Adviser check-in active</div>
           </div>
 
-          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
-            <div className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase">Unverified Reports</div>
-            <div className="text-xl sm:text-2xl font-black text-slate-800 mt-1">{stats.unverified_reports || 0}</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Pending counselor triage</div>
-          </div>
+          {isCounselor ? (
+            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
+              <div className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase">Unverified Reports</div>
+              <div className="text-xl sm:text-2xl font-black text-slate-800 mt-1">{stats.unverified_reports || 0}</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Pending counselor triage</div>
+            </div>
+          ) : (
+            <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
+              <div className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase">Grade Level Overview</div>
+              <div className="text-xl sm:text-2xl font-black text-slate-800 mt-1">{cases.length}</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Active cases monitored</div>
+            </div>
+          )}
 
           <div className="bg-purple-50 p-3.5 sm:p-4 rounded-2xl border border-purple-200 shadow-xs col-span-2 sm:col-span-1">
             <div className="text-[10px] sm:text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1">
@@ -253,17 +268,19 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
             </span>
           )}
         </button>
-        <button
-          onClick={() => setActiveTab('incidents')}
-          className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 ${
-            activeTab === 'incidents'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <AlertCircle className="w-4 h-4 text-amber-600" />
-          <span>Incident Triage Queue ({incidents.length})</span>
-        </button>
+        {isCounselor && (
+          <button
+            onClick={() => setActiveTab('incidents')}
+            className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 ${
+              activeTab === 'incidents'
+                ? 'border-indigo-600 text-indigo-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <AlertCircle className="w-4 h-4 text-amber-600" />
+            <span>Incident Triage Queue ({incidents.length})</span>
+          </button>
+        )}
         <button
           onClick={() => setActiveTab('cases')}
           className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 ${
@@ -513,8 +530,8 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
         </div>
       )}
 
-      {/* 4. TAB: Incident Triage Queue */}
-      {activeTab === 'incidents' && (
+      {/* 4. TAB: Incident Triage Queue (Guidance Counselor Only) */}
+      {activeTab === 'incidents' && isCounselor && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-6">
           <div>
             <h2 className="text-base font-bold text-slate-900">Incident Triage & Verification</h2>
@@ -838,25 +855,27 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
               </div>
             </div>
 
-            {/* Linked Incidents */}
-            <div className="text-xs space-y-2">
-              <div className="font-bold text-slate-800">Linked Incident Reports</div>
-              {selectedStudentProfile.incidents.length > 0 ? (
-                <div className="space-y-2">
-                  {selectedStudentProfile.incidents.map((inc: any) => (
-                    <div key={inc.id} className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1">
-                      <div className="font-bold text-rose-900 flex justify-between">
-                        <span>{inc.category} ({inc.urgency})</span>
-                        <span className="font-mono text-[10px]">{inc.tracking_code}</span>
+            {/* Linked Incidents (Guidance Counselor Only) */}
+            {isCounselor && (
+              <div className="text-xs space-y-2">
+                <div className="font-bold text-slate-800">Linked Incident Reports</div>
+                {selectedStudentProfile.incidents && selectedStudentProfile.incidents.length > 0 ? (
+                  <div className="space-y-2">
+                    {selectedStudentProfile.incidents.map((inc: any) => (
+                      <div key={inc.id} className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1">
+                        <div className="font-bold text-rose-900 flex justify-between">
+                          <span>{inc.category} ({inc.urgency})</span>
+                          <span className="font-mono text-[10px]">{inc.tracking_code}</span>
+                        </div>
+                        <p className="text-rose-800 italic text-[11px]">"{inc.narrative}"</p>
                       </div>
-                      <p className="text-rose-800 italic text-[11px]">"{inc.narrative}"</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-slate-400">No incidents linked to this student.</p>
-              )}
-            </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-slate-400">No incidents linked to this student.</p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
