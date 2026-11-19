@@ -28,7 +28,7 @@ func SeedSyntheticData(db *gorm.DB) {
 	admin := model.User{
 		Email:        "admin@sentinel.edu",
 		PasswordHash: string(adminHashed),
-		Role:         model.RoleSuperAdmin,
+		Role:         model.RoleAdmin,
 		FirstName:    "System",
 		LastName:     "Administrator",
 		AvatarURL:    "https://api.dicebear.com/7.x/bottts/svg?seed=Admin",
@@ -449,7 +449,7 @@ func SeedSyntheticData(db *gorm.DB) {
 	db.Create(&model.AuditLog{
 		ActorID:        &admin.ID,
 		ActorEmail:     admin.Email,
-		ActorRole:      "SUPER_ADMIN",
+		ActorRole:      "ADMIN",
 		ActionType:     "LOGIN",
 		TargetResource: "Auth",
 		IPAddress:      "127.0.0.1",

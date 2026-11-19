@@ -7,11 +7,11 @@ import (
 type Role string
 
 const (
-	RoleStudent     Role = "STUDENT"
-	RoleTeacher     Role = "TEACHER"
-	RoleCounselor   Role = "COUNSELOR"
-	RoleGLC         Role = "GLC"
-	RoleSuperAdmin  Role = "SUPER_ADMIN"
+	RoleStudent   Role = "STUDENT"
+	RoleTeacher   Role = "TEACHER"
+	RoleCounselor Role = "COUNSELOR"
+	RoleGLC       Role = "GLC"
+	RoleAdmin     Role = "ADMIN"
 )
 
 type User struct {

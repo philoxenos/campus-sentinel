@@ -103,12 +103,6 @@ func RequireRole(allowedRoles ...model.Role) gin.HandlerFunc {
 
 		currentRole := roleVal.(model.Role)
 
-		// Super admin always has bypass authorization
-		if currentRole == model.RoleSuperAdmin {
-			c.Next()
-			return
-		}
-
 		for _, role := range allowedRoles {
 			if currentRole == role {
 				c.Next()

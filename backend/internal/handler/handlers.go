@@ -369,7 +369,7 @@ func GetMoodCalendar(c *gin.Context) {
 	role := c.MustGet("userRole").(model.Role)
 
 	targetID := userID
-	if (role == model.RoleCounselor || role == model.RoleSuperAdmin) && c.Query("student_id") != "" {
+	if (role == model.RoleCounselor || role == model.RoleAdmin) && c.Query("student_id") != "" {
 		sid, _ := strconv.ParseUint(c.Query("student_id"), 10, 32)
 		targetID = uint(sid)
 	}
