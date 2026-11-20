@@ -10,8 +10,6 @@ lerna-debug.log*
 dist
 dist-ssr
 *.local
-Dockerfile
-.dockerignore
 
 # Editor directories and files
 .vscode/*
