@@ -14,6 +14,16 @@ const (
 	RoleAdmin     Role = "ADMIN"
 )
 
+// IsValid reports whether r is one of the 5 canonical Campus Sentinel roles.
+func (r Role) IsValid() bool {
+	switch r {
+	case RoleStudent, RoleTeacher, RoleCounselor, RoleGLC, RoleAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 type User struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
 	GoogleID     string    `gorm:"size:255;index" json:"google_id,omitempty"`

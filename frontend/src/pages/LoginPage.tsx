@@ -26,6 +26,7 @@ interface MFAState {
   enrolled: boolean;
   secret?: string;
   otpauth_url?: string;
+  qr_code?: string;
   email: string;
 }
 
@@ -77,6 +78,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           enrolled: res.enrolled,
           secret: res.secret,
           otpauth_url: res.otpauth_url,
+          qr_code: res.qr_code,
           email: res.email,
         });
         setShowGoogleModal(false);
@@ -212,14 +214,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </p>
                 </div>
 
-                {/* QR Code */}
-                {mfaState.otpauth_url && (
+                {/* QR Code - Server-Side Generated (Zero External Calls) */}
+                {(mfaState.qr_code || mfaState.otpauth_url) && (
                   <div className="flex flex-col items-center justify-center p-3 bg-slate-50 rounded-2xl border border-slate-200">
                     <div className="bg-white p-3 rounded-xl shadow-xs border border-slate-200">
                       <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=0&data=${encodeURIComponent(
-                          mfaState.otpauth_url
-                        )}`}
+                        src={mfaState.qr_code || ''}
                         alt="Google Authenticator QR Code"
                         className="w-40 h-40 object-contain mx-auto"
                       />

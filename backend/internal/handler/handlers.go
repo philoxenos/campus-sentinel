@@ -89,6 +89,12 @@ func GoogleAuth(c *gin.Context) {
 		return
 	}
 
+	qrCodeDataURL, err := service.GenerateQRCodeDataURL(otpauthURL)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate QR code"})
+		return
+	}
+
 	ticketData := database.MFATicketData{
 		UserID:        user.ID,
 		Email:         user.Email,
@@ -107,6 +113,7 @@ func GoogleAuth(c *gin.Context) {
 		"enrolled":     false,
 		"secret":       secret,
 		"otpauth_url":  otpauthURL,
+		"qr_code":      qrCodeDataURL,
 		"email":        user.Email,
 	})
 }
@@ -297,7 +304,19 @@ func CreateKudos(c *gin.Context) {
 
 func GetVentThread(c *gin.Context) {
 	userID := c.MustGet("userID").(uint)
-	role := c.MustGet("userRole").(model.Role)
+	roleVal, exists := c.Get("userRole")
+	if !exists {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		return
+	}
+	role := roleVal.(model.Role)
+
+	// Confidential 1-on-1 between Student and Guidance Counselor.
+	// Other roles (TEACHER, GLC, ADMIN) receive 403 Forbidden.
+	if role != model.RoleStudent && role != model.RoleCounselor {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: Vent space is confidential between students and guidance counselors"})
+		return
+	}
 
 	var thread model.VentThread
 
@@ -329,7 +348,7 @@ func GetVentThread(c *gin.Context) {
 		return
 	}
 
-	// For Counselor / Admin: query by student_id param
+	// For Counselor:
 	studentIDParam := c.Query("student_id")
 	if studentIDParam == "" {
 		// Return list of all vent threads handled by this counselor
@@ -343,8 +362,13 @@ func GetVentThread(c *gin.Context) {
 		return
 	}
 
-	sid, _ := strconv.ParseUint(studentIDParam, 10, 32)
-	err := database.DB.Preload("Messages.Sender").
+	sid, err := strconv.ParseUint(studentIDParam, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid student_id parameter"})
+		return
+	}
+
+	err = database.DB.Preload("Messages.Sender").
 		Preload("Student").
 		Preload("Counselor").
 		Where("student_id = ?", uint(sid)).
@@ -352,6 +376,16 @@ func GetVentThread(c *gin.Context) {
 
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "No vent thread found for this student"})
+		return
+	}
+
+	// Verify counselor authorization: assigned counselor of the thread OR assigned counselor of the student
+	var profile model.StudentProfile
+	database.DB.Where("user_id = ?", uint(sid)).First(&profile)
+	isAssignedCounselor := (profile.AssignedCounselorID != nil && *profile.AssignedCounselorID == userID)
+
+	if thread.CounselorID != userID && !isAssignedCounselor {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: You are not authorized to view this vent thread"})
 		return
 	}
 
@@ -366,6 +400,18 @@ type SendVentMessageRequest struct {
 
 func SendVentMessage(c *gin.Context) {
 	userID := c.MustGet("userID").(uint)
+	roleVal, exists := c.Get("userRole")
+	if !exists {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		return
+	}
+	role := roleVal.(model.Role)
+
+	if role != model.RoleStudent && role != model.RoleCounselor {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: Only students and guidance counselors can participate in vent threads"})
+		return
+	}
+
 	var req SendVentMessageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Message is required"})
@@ -375,6 +421,12 @@ func SendVentMessage(c *gin.Context) {
 	var thread model.VentThread
 	if err := database.DB.First(&thread, req.ThreadID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Vent thread not found"})
+		return
+	}
+
+	// Ensure caller is either the student or the counselor of the thread
+	if userID != thread.StudentID && userID != thread.CounselorID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: You are not authorized to send messages in this thread"})
 		return
 	}
 
@@ -403,6 +455,12 @@ type UpdateComfortPrefRequest struct {
 
 func UpdateComfortPreference(c *gin.Context) {
 	userID := c.MustGet("userID").(uint)
+	roleVal, exists := c.Get("userRole")
+	if !exists || roleVal.(model.Role) != model.RoleStudent {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only students can update comfort preference"})
+		return
+	}
+
 	var req UpdateComfortPrefRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Preference required"})
@@ -834,6 +892,13 @@ func GetStudentBehavioralProfile(c *gin.Context) {
 	var cases []model.CounselingCase
 	database.DB.Preload("Counselor").Where("student_id = ?", uint(sid)).Order("created_at desc").Find(&cases)
 
+	callerRoleVal, exists := c.Get("userRole")
+	callerRole, _ := callerRoleVal.(model.Role)
+	if !exists || callerRole != model.RoleCounselor {
+		incidents = []model.IncidentReport{}
+		cases = []model.CounselingCase{}
+	}
+
 	middleware.LogAuditAction(c, "VIEW_STUDENT_RECORD", "StudentProfile", &student.ID, fmt.Sprintf("Viewed 360 profile of student %s %s", student.FirstName, student.LastName))
 
 	c.JSON(http.StatusOK, gin.H{
@@ -852,6 +917,12 @@ func GetStudentBehavioralProfile(c *gin.Context) {
 // -------------------------------------------------------------
 
 func GetCases(c *gin.Context) {
+	callerRoleVal, exists := c.Get("userRole")
+	if !exists || callerRoleVal.(model.Role) != model.RoleCounselor {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: Counseling case records are confidential to guidance counselors"})
+		return
+	}
+
 	var cases []model.CounselingCase
 	database.DB.Preload("Student").Preload("Counselor").Order("updated_at desc").Find(&cases)
 	c.JSON(http.StatusOK, cases)
@@ -868,6 +939,12 @@ type CreateCaseRequest struct {
 }
 
 func CreateCase(c *gin.Context) {
+	callerRoleVal, exists := c.Get("userRole")
+	if !exists || callerRoleVal.(model.Role) != model.RoleCounselor {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: Only guidance counselors can create case records"})
+		return
+	}
+
 	counselorID := c.MustGet("userID").(uint)
 	var req CreateCaseRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -899,6 +976,12 @@ func CreateCase(c *gin.Context) {
 }
 
 func UpdateCase(c *gin.Context) {
+	callerRoleVal, exists := c.Get("userRole")
+	if !exists || callerRoleVal.(model.Role) != model.RoleCounselor {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: Only guidance counselors can update case records"})
+		return
+	}
+
 	idParam := c.Param("id")
 	cid, _ := strconv.ParseUint(idParam, 10, 32)
 
@@ -992,6 +1075,11 @@ func UpdateUserRole(c *gin.Context) {
 		return
 	}
 
+	if !req.Role.IsValid() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role. Role must be one of: STUDENT, TEACHER, COUNSELOR, GLC, ADMIN"})
+		return
+	}
+
 	var user model.User
 	if err := database.DB.First(&user, uint(uid)).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
@@ -1063,6 +1151,11 @@ func CreateUser(c *gin.Context) {
 	var req CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Email, first name, last name, and role are required"})
+		return
+	}
+
+	if !req.Role.IsValid() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role. Role must be one of: STUDENT, TEACHER, COUNSELOR, GLC, ADMIN"})
 		return
 	}
 

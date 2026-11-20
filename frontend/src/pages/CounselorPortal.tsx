@@ -42,7 +42,7 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
   const [moodFilter, setMoodFilter] = useState<'all' | 'distress'>('all');
 
   useEffect(() => {
-    if (!isCounselor && activeTab === 'incidents') {
+    if (!isCounselor && (activeTab === 'incidents' || activeTab === 'cases')) {
       setActiveTab('matrix');
     }
   }, [isCounselor, activeTab]);
@@ -57,7 +57,7 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
         api.getDashboardStats().catch(() => ({})),
         api.getRiskMatrix().catch(() => []),
         isCounselor ? api.getIncidents().catch(() => []) : Promise.resolve([]),
-        api.getCases().catch(() => []),
+        isCounselor ? api.getCases().catch(() => []) : Promise.resolve([]),
         api.getRecentMoodLogs().catch(() => []),
       ]);
 
@@ -222,9 +222,9 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
             </div>
           ) : (
             <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <div className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase">Grade Level Overview</div>
-              <div className="text-xl sm:text-2xl font-black text-slate-800 mt-1">{cases.length}</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">Active cases monitored</div>
+              <div className="text-[10px] sm:text-[11px] font-semibold text-slate-500 uppercase">Total Students</div>
+              <div className="text-xl sm:text-2xl font-black text-slate-800 mt-1">{stats.total_students || 0}</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Students enrolled</div>
             </div>
           )}
 
@@ -281,17 +281,19 @@ export const CounselorPortal: React.FC<CounselorPortalProps> = ({ currentUser, o
             <span>Incident Triage Queue ({incidents.length})</span>
           </button>
         )}
-        <button
-          onClick={() => setActiveTab('cases')}
-          className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 ${
-            activeTab === 'cases'
-              ? 'border-indigo-600 text-indigo-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Eye className="w-4 h-4 text-purple-600" />
-          <span>Counselor Case Records ({cases.length})</span>
-        </button>
+        {isCounselor && (
+          <button
+            onClick={() => setActiveTab('cases')}
+            className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 ${
+              activeTab === 'cases'
+                ? 'border-indigo-600 text-indigo-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Eye className="w-4 h-4 text-purple-600" />
+            <span>Counselor Case Records ({cases.length})</span>
+          </button>
+        )}
       </div>
 
       {/* 2. TAB: Early Warning Risk Matrix */}

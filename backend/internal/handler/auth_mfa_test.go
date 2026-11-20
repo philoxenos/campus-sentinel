@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,6 +172,7 @@ func TestAuthMFAFlow(t *testing.T) {
 			Enrolled    bool   `json:"enrolled"`
 			Secret      string `json:"secret"`
 			OtpauthURL  string `json:"otpauth_url"`
+			QRCode      string `json:"qr_code"`
 			Email       string `json:"email"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &googleRes); err != nil {
@@ -188,6 +190,9 @@ func TestAuthMFAFlow(t *testing.T) {
 		}
 		if googleRes.Secret == "" || googleRes.OtpauthURL == "" {
 			t.Fatal("Expected secret and otpauth_url to be returned for new setup")
+		}
+		if !strings.HasPrefix(googleRes.QRCode, "data:image/png;base64,") {
+			t.Fatalf("Expected qr_code to start with 'data:image/png;base64,', got: %s", googleRes.QRCode)
 		}
 
 		// Step 2: MFAVerify with invalid code returns 401

@@ -216,3 +216,30 @@ func TestAutoMigrateAndSeed5CleanRoles(t *testing.T) {
 		t.Errorf("SeedSyntheticData is not idempotent: count changed from %d to %d", initialUserCount, secondUserCount)
 	}
 }
+
+func TestMaskDSN(t *testing.T) {
+	testCases := []struct {
+		input    string
+		expected string
+	}{
+		{
+			input:    "root:secret123@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
+			expected: "root:******@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
+		},
+		{
+			input:    "admin:P@ssword!@tcp(mysql-host:3306)/sentinel_db",
+			expected: "admin:******@tcp(mysql-host:3306)/sentinel_db",
+		},
+		{
+			input:    "root:@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
+			expected: "root:******@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
+		},
+	}
+
+	for _, tc := range testCases {
+		masked := MaskDSN(tc.input)
+		if masked != tc.expected {
+			t.Errorf("MaskDSN(%q) = %q, expected %q", tc.input, masked, tc.expected)
+		}
+	}
+}

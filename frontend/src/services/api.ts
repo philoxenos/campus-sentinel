@@ -55,6 +55,7 @@ export const api = {
     enrolled: boolean;
     secret?: string;
     otpauth_url?: string;
+    qr_code?: string;
     email: string;
   }> =>
     request<{
@@ -63,6 +64,7 @@ export const api = {
       enrolled: boolean;
       secret?: string;
       otpauth_url?: string;
+      qr_code?: string;
       email: string;
     }>('/auth/google', {
       method: 'POST',

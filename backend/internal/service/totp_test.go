@@ -79,4 +79,25 @@ func TestTOTPService(t *testing.T) {
 			t.Fatal("ValidateTOTP should return false for empty secret")
 		}
 	})
+
+	t.Run("GenerateQRCodeDataURL generates valid base64 PNG data URL", func(t *testing.T) {
+		_, otpauthURL, err := GenerateTOTPSecret(email)
+		if err != nil {
+			t.Fatalf("Failed to generate TOTP secret: %v", err)
+		}
+
+		dataURL, err := GenerateQRCodeDataURL(otpauthURL)
+		if err != nil {
+			t.Fatalf("GenerateQRCodeDataURL returned error: %v", err)
+		}
+
+		if !strings.HasPrefix(dataURL, "data:image/png;base64,") {
+			t.Fatalf("Expected dataURL to start with data:image/png;base64,, got: %s", dataURL[:30])
+		}
+
+		rawB64 := strings.TrimPrefix(dataURL, "data:image/png;base64,")
+		if len(rawB64) < 100 {
+			t.Fatalf("Expected encoded QR code PNG to have reasonable payload size, got %d chars", len(rawB64))
+		}
+	})
 }

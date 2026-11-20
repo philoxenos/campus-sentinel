@@ -90,25 +90,24 @@ func main() {
 			protected.GET("/observations", handler.GetObservations)
 			protected.POST("/observations", handler.CreateObservation)
 
-			// Guidance Counselor Incident Reports (Strictly COUNSELOR)
-			counselorIncidents := protected.Group("/")
-			counselorIncidents.Use(middleware.RequireRole(model.RoleCounselor))
+			// Guidance Counselor Access Strictly COUNSELOR (Incidents & Cases)
+			counselor := protected.Group("/")
+			counselor.Use(middleware.RequireRole(model.RoleCounselor))
 			{
-				counselorIncidents.GET("/incidents", handler.GetIncidents)
-				counselorIncidents.PUT("/incidents/:id/status", handler.UpdateIncidentStatus)
+				counselor.GET("/incidents", handler.GetIncidents)
+				counselor.PUT("/incidents/:id/status", handler.UpdateIncidentStatus)
+				counselor.GET("/cases", handler.GetCases)
+				counselor.POST("/cases", handler.CreateCase)
+				counselor.PUT("/cases/:id", handler.UpdateCase)
 			}
 
-			// Guidance Counselor, GLC & Admin Access (Dashboard, Cases, Reports)
+			// Guidance Counselor, GLC & Admin Access (Dashboard & Reports)
 			staff := protected.Group("/")
 			staff.Use(middleware.RequireRole(model.RoleCounselor, model.RoleGLC, model.RoleAdmin))
 			{
 				staff.GET("/dashboard/stats", handler.GetDashboardStats)
 				staff.GET("/dashboard/risk-matrix", handler.GetRiskMatrix)
 				staff.GET("/dashboard/student/:id", handler.GetStudentBehavioralProfile)
-
-				staff.GET("/cases", handler.GetCases)
-				staff.POST("/cases", handler.CreateCase)
-				staff.PUT("/cases/:id", handler.UpdateCase)
 
 				staff.GET("/reports/export-csv", handler.ExportCSV)
 				staff.GET("/mood/recent", handler.GetRecentMoodLogs)

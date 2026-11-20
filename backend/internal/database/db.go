@@ -3,6 +3,7 @@ package database
 import (
 	"log"
 	"os"
+	"strings"
 
 	"campus-sentinel/backend/internal/model"
 	"github.com/glebarez/sqlite"
@@ -13,6 +14,23 @@ import (
 
 var DB *gorm.DB
 
+// MaskDSN masks the password in a MySQL connection string to prevent credential leakage in logs.
+func MaskDSN(dsn string) string {
+	slashIdx := strings.Index(dsn, "/")
+	targetPrefix := dsn
+	if slashIdx != -1 {
+		targetPrefix = dsn[:slashIdx]
+	}
+	atIdx := strings.LastIndex(targetPrefix, "@")
+	if atIdx != -1 {
+		colonIdx := strings.Index(targetPrefix[:atIdx], ":")
+		if colonIdx != -1 {
+			return targetPrefix[:colonIdx+1] + "******" + dsn[atIdx:]
+		}
+	}
+	return dsn
+}
+
 // InitDB initializes the database connection, falling back gracefully to SQLite if MySQL is unreachable.
 func InitDB() *gorm.DB {
 	var err error
@@ -21,7 +39,7 @@ func InitDB() *gorm.DB {
 		dsn = "root:@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4&parseTime=True&loc=Local"
 	}
 
-	log.Println("[Database] Attempting connection to MySQL at:", dsn)
+	log.Println("[Database] Attempting connection to MySQL at:", MaskDSN(dsn))
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	})
