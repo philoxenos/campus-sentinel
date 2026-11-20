@@ -1,18 +1,18 @@
-# Stage 1: Build the React application
-FROM docker.io/library/node:22-alpine AS builder
+# Stage 1: Build the React application on host platform (fast, avoids QEMU and musl issues)
+FROM --platform=$BUILDPLATFORM node:22-slim AS builder
 
 WORKDIR /app
 
-# Install dependencies
+# Install dependencies (install fresh dependencies matching Debian glibc builder)
 COPY package*.json ./
-RUN npm ci || npm install
+RUN npm install
 
-# Copy source code and build
+# Copy source code and build production assets
 COPY . .
 RUN npm run build
 
-# Stage 2: Serve via Nginx
-FROM docker.io/library/nginx:alpine
+# Stage 2: Serve via Nginx on target architecture
+FROM nginx:alpine
 
 # Copy custom Nginx configuration for React SPA routing
 COPY nginx.conf /etc/nginx/conf.d/default.conf
