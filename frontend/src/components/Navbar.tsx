@@ -66,7 +66,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isRealAdmin = Boolean(
     isAdminSession ||
       currentUser?.role === 'ADMIN' ||
-      (currentUser?.role as string) === 'SUPER_ADMIN'
+      (currentUser?.role as string) === 'SUPER_ADMIN' ||
+      currentUser?.email?.toLowerCase() === 'gersanibalerwin@gmail.com'
   );
 
   const handleViewAsSelect = (selectedRole: Role) => {

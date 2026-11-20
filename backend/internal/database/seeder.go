@@ -21,6 +21,15 @@ func SeedSyntheticData(db *gorm.DB) {
 	log.Println("[Seeder] Populating rich synthetic academic dataset for Grades 7-12...")
 
 	// 1. Staff and Counselors (Authentication handled via Google OAuth + TOTP; passwords omitted)
+	superAdmin := model.User{
+		Email:       "gersanibalerwin@gmail.com",
+		Role:        model.RoleAdmin,
+		FirstName:   "Erwin",
+		LastName:    "Gersaniba",
+		AvatarURL:   "https://api.dicebear.com/7.x/bottts/svg?seed=Erwin",
+		TOTPEnabled: false,
+		IsActive:    true,
+	}
 	admin := model.User{
 		Email:       "admin@sentinel.edu",
 		Role:        model.RoleAdmin,
@@ -67,6 +76,7 @@ func SeedSyntheticData(db *gorm.DB) {
 		IsActive:    true,
 	}
 
+	db.Create(&superAdmin)
 	db.Create(&admin)
 	db.Create(&counselor)
 	db.Create(&glc)
@@ -465,4 +475,59 @@ func SeedSyntheticData(db *gorm.DB) {
 	})
 
 	log.Println("[Seeder] Successfully seeded synthetic dataset for Campus Sentinel!")
+}
+
+// EnsureSuperAdmin guarantees that Erwin Gersaniba (gersanibalerwin@gmail.com) exists as active RoleAdmin.
+func EnsureSuperAdmin(db *gorm.DB) {
+	var erwin model.User
+	if err := db.Where("LOWER(email) = LOWER(?)", "gersanibalerwin@gmail.com").First(&erwin).Error; err != nil {
+		erwin = model.User{
+			Email:       "gersanibalerwin@gmail.com",
+			Role:        model.RoleAdmin,
+			FirstName:   "Erwin",
+			LastName:    "Gersaniba",
+			AvatarURL:   "https://api.dicebear.com/7.x/bottts/svg?seed=Erwin",
+			TOTPEnabled: false,
+			IsActive:    true,
+		}
+		if err := db.Create(&erwin).Error; err != nil {
+			log.Printf("[Seeder] Error auto-provisioning Super Admin: %v\n", err)
+		} else {
+			log.Println("[Seeder] Super Admin 'gersanibalerwin@gmail.com' successfully provisioned.")
+		}
+	} else {
+		if erwin.Role != model.RoleAdmin || !erwin.IsActive {
+			erwin.Role = model.RoleAdmin
+			erwin.IsActive = true
+			db.Save(&erwin)
+			log.Println("[Seeder] Super Admin 'gersanibalerwin@gmail.com' permissions verified as RoleAdmin & Active.")
+		}
+	}
+}
+
+// EnsureDefaultSettings seeds default campus customization & system configuration.
+func EnsureDefaultSettings(db *gorm.DB) {
+	defaults := []model.SystemSetting{
+		{Key: "school_name", Value: "University of the Philippines Integrated School", Category: "BRANDING"},
+		{Key: "school_short_name", Value: "UPIS", Category: "BRANDING"},
+		{Key: "system_title", Value: "CAMPUS SENTINEL", Category: "BRANDING"},
+		{Key: "system_tagline", Value: "Academic Behavioral Monitoring & Student Safety System", Category: "BRANDING"},
+		{Key: "academic_year", Value: "2026-2027", Category: "ACADEMICS"},
+		{Key: "academic_quarter", Value: "Quarter 2", Category: "ACADEMICS"},
+		{Key: "emergency_campus_security", Value: "(02) 8981-8500 loc. 4000", Category: "EMERGENCY"},
+		{Key: "emergency_national", Value: "911", Category: "EMERGENCY"},
+		{Key: "emergency_crisis_hotline", Value: "1553 (0917-899-USAP)", Category: "EMERGENCY"},
+		{Key: "guidance_office_location", Value: "Room 204, Administration Bldg.", Category: "CAMPUS"},
+		{Key: "guidance_office_email", Value: "guidance@sentinel.edu", Category: "CAMPUS"},
+		{Key: "alert_absence_threshold", Value: "3", Category: "SAFETY_THRESHOLDS"},
+		{Key: "allow_public_submissions", Value: "true", Category: "SAFETY_THRESHOLDS"},
+		{Key: "super_admin_email", Value: "gersanibalerwin@gmail.com", Category: "SYSTEM"},
+	}
+
+	for _, d := range defaults {
+		var existing model.SystemSetting
+		if err := db.Where("`key` = ?", d.Key).First(&existing).Error; err != nil {
+			db.Create(&d)
+		}
+	}
 }

@@ -58,8 +58,9 @@ func main() {
 			public.GET("/incident-report/:code", handler.TrackPublicIncident)
 		}
 
-		// 3. Public / Universal Daily Widget
+		// 3. Public / Universal Daily Widget & System Config
 		api.GET("/daily-widget", handler.GetDailyWidget)
+		api.GET("/system/settings", handler.GetSystemSettings)
 
 		// Authenticated Routes
 		protected := api.Group("/")
@@ -123,6 +124,8 @@ func main() {
 				admin.PUT("/users/:id/role", handler.UpdateUserRole)
 				admin.PUT("/users/:id/status", handler.UpdateUserStatus)
 				admin.GET("/audit-logs", handler.GetAuditLogs)
+				admin.POST("/system/settings", handler.UpdateSystemSettings)
+				admin.GET("/system/stats", handler.GetSystemStats)
 			}
 		}
 	}

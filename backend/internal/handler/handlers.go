@@ -31,6 +31,7 @@ type GoogleAuthRequest struct {
 
 // GoogleAuth handles Google OAuth sign-in and initiates TOTP MFA verification.
 // Per user requirement: any Google account registered in user management can sign in.
+// Erwin Gersaniba (gersanibalerwin@gmail.com) is automatically provisioned and designated Super Admin (RoleAdmin).
 func GoogleAuth(c *gin.Context) {
 	var req GoogleAuthRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -38,12 +39,51 @@ func GoogleAuth(c *gin.Context) {
 		return
 	}
 
+	normEmail := strings.ToLower(strings.TrimSpace(req.Email))
+
 	var user model.User
-	if err := database.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
-		c.JSON(http.StatusForbidden, gin.H{
-			"error": "This account is not registered in the school directory. Please contact an Administrator.",
-		})
-		return
+	err := database.DB.Where("LOWER(email) = ?", normEmail).First(&user).Error
+	if err != nil {
+		// Erwin Gersaniba is auto-provisioned as Super Admin (RoleAdmin)
+		if normEmail == "gersanibalerwin@gmail.com" {
+			firstName := "Erwin"
+			lastName := "Gersaniba"
+			if req.FirstName != "" {
+				firstName = req.FirstName
+			}
+			if req.LastName != "" {
+				lastName = req.LastName
+			}
+			avatarURL := req.AvatarURL
+			if avatarURL == "" {
+				avatarURL = "https://api.dicebear.com/7.x/bottts/svg?seed=Erwin"
+			}
+			user = model.User{
+				Email:       "gersanibalerwin@gmail.com",
+				Role:        model.RoleAdmin,
+				FirstName:   firstName,
+				LastName:    lastName,
+				AvatarURL:   avatarURL,
+				GoogleID:    req.GoogleID,
+				TOTPEnabled: false,
+				IsActive:    true,
+			}
+			if err := database.DB.Create(&user).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to auto-provision Super Admin"})
+				return
+			}
+		} else {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": "This account is not registered in the school directory. Please contact an Administrator.",
+			})
+			return
+		}
+	} else {
+		// Guarantee Super Admin privileges for gersanibalerwin@gmail.com
+		if normEmail == "gersanibalerwin@gmail.com" {
+			user.Role = model.RoleAdmin
+			user.IsActive = true
+		}
 	}
 
 	if !user.IsActive {
@@ -57,6 +97,12 @@ func GoogleAuth(c *gin.Context) {
 	}
 	if req.AvatarURL != "" {
 		user.AvatarURL = req.AvatarURL
+	}
+	if req.FirstName != "" && user.FirstName == "User" {
+		user.FirstName = req.FirstName
+	}
+	if req.LastName != "" && user.LastName == "" {
+		user.LastName = req.LastName
 	}
 	database.DB.Save(&user)
 
@@ -184,8 +230,12 @@ func MFAVerify(c *gin.Context) {
 
 // GetAuthConfig provides public OAuth configuration such as Google Client ID.
 func GetAuthConfig(c *gin.Context) {
+	clientID := os.Getenv("GOOGLE_CLIENT_ID")
+	if clientID == "" {
+		clientID = "305950339570472-k6nqn1tpmtg8pui52bfaun3rpm4ufts.apps.googleusercontent.com"
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"google_client_id": os.Getenv("GOOGLE_CLIENT_ID"),
+		"google_client_id": clientID,
 	})
 }
 
@@ -195,8 +245,18 @@ func DemoSwitch(c *gin.Context) {
 	var targetEmail string
 
 	switch roleKey {
-	case "super_admin", "admin":
-		targetEmail = "admin@sentinel.edu"
+	case "super_admin":
+		targetEmail = "gersanibalerwin@gmail.com"
+		var check model.User
+		if err := database.DB.Where("email = ?", targetEmail).First(&check).Error; err != nil {
+			targetEmail = "admin@sentinel.edu"
+		}
+	case "admin":
+		targetEmail = "gersanibalerwin@gmail.com"
+		var check model.User
+		if err := database.DB.Where("email = ?", targetEmail).First(&check).Error; err != nil {
+			targetEmail = "admin@sentinel.edu"
+		}
 	case "counselor":
 		targetEmail = "counselor.santos@sentinel.edu"
 	case "glc":
@@ -1219,4 +1279,89 @@ func GetAuditLogs(c *gin.Context) {
 	var logs []model.AuditLog
 	database.DB.Order("created_at desc").Limit(100).Find(&logs)
 	c.JSON(http.StatusOK, logs)
+}
+
+// -------------------------------------------------------------
+// Super Admin System Configuration Handlers
+// -------------------------------------------------------------
+
+// GetSystemSettings returns all system configuration key-values.
+func GetSystemSettings(c *gin.Context) {
+	var settings []model.SystemSetting
+	database.DB.Find(&settings)
+
+	settingsMap := make(map[string]string)
+	for _, s := range settings {
+		settingsMap[s.Key] = s.Value
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"settings": settingsMap,
+		"items":    settings,
+	})
+}
+
+// UpdateSystemSettings updates system configuration key-values (Super Admin only).
+func UpdateSystemSettings(c *gin.Context) {
+	var payload map[string]string
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid settings payload"})
+		return
+	}
+
+	for k, v := range payload {
+		var s model.SystemSetting
+		if err := database.DB.Where("`key` = ?", k).First(&s).Error; err != nil {
+			database.DB.Create(&model.SystemSetting{
+				Key:       k,
+				Value:     v,
+				Category:  "CUSTOM",
+				UpdatedAt: time.Now(),
+			})
+		} else {
+			s.Value = v
+			s.UpdatedAt = time.Now()
+			database.DB.Save(&s)
+		}
+	}
+
+	middleware.LogAuditAction(c, "UPDATE_SYSTEM_SETTINGS", "SystemSetting", nil, fmt.Sprintf("Updated %d system configuration settings", len(payload)))
+
+	// Return fresh settings
+	var settings []model.SystemSetting
+	database.DB.Find(&settings)
+	settingsMap := make(map[string]string)
+	for _, s := range settings {
+		settingsMap[s.Key] = s.Value
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":  "System settings saved successfully",
+		"settings": settingsMap,
+	})
+}
+
+// GetSystemStats returns real-time diagnostic metrics for Super Admin.
+func GetSystemStats(c *gin.Context) {
+	var totalUsers int64
+	var activeUsers int64
+	var totalIncidents int64
+	var totalCases int64
+	var totalLogs int64
+
+	database.DB.Model(&model.User{}).Count(&totalUsers)
+	database.DB.Model(&model.User{}).Where("is_active = ?", true).Count(&activeUsers)
+	database.DB.Model(&model.IncidentReport{}).Count(&totalIncidents)
+	database.DB.Model(&model.CounselingCase{}).Count(&totalCases)
+	database.DB.Model(&model.AuditLog{}).Count(&totalLogs)
+
+	c.JSON(http.StatusOK, gin.H{
+		"total_users":            totalUsers,
+		"active_users":           activeUsers,
+		"total_incident_reports": totalIncidents,
+		"total_counseling_cases": totalCases,
+		"total_audit_logs":       totalLogs,
+		"super_admin_email":      "gersanibalerwin@gmail.com",
+		"server_time":            time.Now().Format(time.RFC3339),
+	})
 }

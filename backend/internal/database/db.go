@@ -72,6 +72,10 @@ func InitDB() *gorm.DB {
 	// Seed synthetic demonstration dataset
 	SeedSyntheticData(db)
 
+	// Guarantee Super Admin and System Settings persist regardless of whether database was already seeded
+	EnsureSuperAdmin(db)
+	EnsureDefaultSettings(db)
+
 	return db
 }
 
@@ -92,5 +96,6 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.RiskEvaluation{},
 		&model.CounselingCase{},
 		&model.AuditLog{},
+		&model.SystemSetting{},
 	)
 }

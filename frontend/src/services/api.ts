@@ -201,4 +201,16 @@ export const api = {
       body: JSON.stringify({ is_active: isActive }),
     }),
   getAuditLogs: () => request<any[]>('/audit-logs'),
+
+  // Super Admin & System Configuration
+  getSystemSettings: (): Promise<{ settings: Record<string, string>; items?: any[] }> =>
+    request<{ settings: Record<string, string>; items?: any[] }>('/system/settings'),
+  updateSystemSettings: (
+    settings: Record<string, string>
+  ): Promise<{ message: string; settings: Record<string, string> }> =>
+    request<{ message: string; settings: Record<string, string> }>('/system/settings', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    }),
+  getSystemStats: (): Promise<any> => request<any>('/system/stats'),
 };

@@ -201,3 +201,11 @@ type AuditLog struct {
 	Metadata       string    `gorm:"type:text" json:"metadata"`
 	CreatedAt      time.Time `json:"created_at"`
 }
+
+type SystemSetting struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Key       string    `gorm:"size:100;uniqueIndex;not null" json:"key"`
+	Value     string    `gorm:"type:text;not null" json:"value"`
+	Category  string    `gorm:"size:50;default:'GENERAL'" json:"category"`
+	UpdatedAt time.Time `json:"updated_at"`
+}

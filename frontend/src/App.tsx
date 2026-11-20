@@ -31,7 +31,10 @@ export function App() {
     if (token) {
       try {
         const user = await api.getMe();
-        const role = normalizeRole(user.role);
+        let role = normalizeRole(user.role);
+        if (user.email?.toLowerCase() === 'gersanibalerwin@gmail.com') {
+          role = 'ADMIN';
+        }
         const mappedUser = { ...user, role };
         setCurrentUser(mappedUser);
         setCurrentRole(role);
@@ -182,7 +185,10 @@ export function App() {
         />
         <LoginPage
           onLoginSuccess={(user) => {
-            const role = normalizeRole(user.role);
+            let role = normalizeRole(user.role);
+            if (user.email?.toLowerCase() === 'gersanibalerwin@gmail.com') {
+              role = 'ADMIN';
+            }
             const mappedUser = { ...user, role };
             setCurrentUser(mappedUser);
             setCurrentRole(role);

@@ -95,31 +95,15 @@ export const PublicConcernPage: React.FC<PublicConcernPageProps> = ({ onBackToAp
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left 8 columns: Urgent Banner, Incident Form & Status Lookup */}
           <div className="lg:col-span-8 space-y-6">
-            {/* Emergency Notice Banner */}
-            <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 sm:p-5 text-rose-950 space-y-2 shadow-xs">
+            {/* Emergency Notice Banner (Deduplicated — Quick-dial buttons live in the dedicated sidebar) */}
+            <div className="bg-rose-50 border-2 border-rose-200 rounded-2xl p-4 sm:p-5 text-rose-950 space-y-1.5 shadow-xs">
               <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
                 <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
                 <span>URGENT SAFETY NOTICE — ACTIVE EMERGENCIES</span>
               </div>
               <p className="text-xs leading-relaxed text-rose-900">
-                This web portal is monitored during school hours. If there is an <strong>active threat, weapon sighting, or immediate violence occurring right now on campus</strong>, do not wait for this form:
+                This web portal is monitored during school hours for non-immediate wellness and behavioral concerns. If there is an <strong>active threat, weapon sighting, medical emergency, or immediate violence occurring right now on campus</strong>, do not wait for this form — please call emergency responders immediately using the <strong>Emergency Quick-Dial Hotlines</strong> on the right.
               </p>
-              <div className="flex flex-wrap gap-2.5 pt-1 text-xs font-bold text-rose-800">
-                <a
-                  href="tel:+63289818500,4000"
-                  className="flex items-center gap-1.5 bg-rose-200/70 hover:bg-rose-200 px-3 py-1.5 rounded-lg transition"
-                >
-                  <Phone className="w-3.5 h-3.5 text-rose-700" />
-                  <span>Campus Security: (02) 8981-8500 loc. 4000</span>
-                </a>
-                <a
-                  href="tel:911"
-                  className="flex items-center gap-1.5 bg-rose-200/70 hover:bg-rose-200 px-3 py-1.5 rounded-lg transition"
-                >
-                  <Phone className="w-3.5 h-3.5 text-rose-700" />
-                  <span>Emergency Services: 911</span>
-                </a>
-              </div>
             </div>
 
             {/* Submission Confirmation Card */}

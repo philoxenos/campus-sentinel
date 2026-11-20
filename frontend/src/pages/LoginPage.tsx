@@ -9,7 +9,9 @@ import {
   ArrowRight, 
   Smartphone, 
   RefreshCw,
-  Mail
+  Mail,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { CampusLogo } from '../components/CampusLogo';
 import { api, setAuthToken } from '../services/api';
@@ -35,41 +37,196 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onNavigatePublic,
   onShowToast,
 }) => {
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [showGoogleModal, setShowGoogleModal] = useState(false);
+  // Default to user's Google Client ID
+  const [googleClientId, setGoogleClientId] = useState<string>(
+    '305950339570472-k6nqn1tpmtg8pui52bfaun3rpm4ufts.apps.googleusercontent.com'
+  );
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [mfaState, setMfaState] = useState<MFAState | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
-  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
 
+  // Fallback direct sign-in collapsible (for offline/demo tests)
+  const [showDirectFallback, setShowDirectFallback] = useState(false);
+  const [fallbackEmail, setFallbackEmail] = useState('');
+
+  // 1. Fetch OAuth config & check for return from Google OAuth redirect
   useEffect(() => {
-    // Fetch OAuth config from backend on mount
     api.getAuthConfig()
       .then((cfg) => {
         if (cfg.google_client_id) {
           setGoogleClientId(cfg.google_client_id);
         }
       })
-      .catch(() => {
-        // Backend config fetch failed silently; fallback to account picker
-      });
+      .catch(() => {});
+
+    // Check if returning from Google OAuth redirect (response_type=token)
+    const hash = window.location.hash;
+    if (hash && hash.includes('access_token=')) {
+      const params = new URLSearchParams(hash.replace('#', '?'));
+      const accessToken = params.get('access_token');
+      if (accessToken) {
+        window.history.replaceState(null, '', window.location.pathname);
+        setLoadingGoogle(true);
+        fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        })
+          .then((res) => res.json())
+          .then((profile) => {
+            if (profile.email) {
+              handleGoogleAuthPayload({
+                email: profile.email,
+                first_name: profile.given_name || profile.name || 'User',
+                last_name: profile.family_name || '',
+                avatar_url: profile.picture,
+                google_id: profile.sub,
+              });
+            }
+          })
+          .catch((err) => {
+            onShowToast('Google authentication failed: ' + err.message, 'error');
+            setLoadingGoogle(false);
+          });
+      }
+    }
   }, []);
 
-  const handleGoogleAuth = async (emailToAuth: string) => {
-    const trimmedEmail = emailToAuth.trim().toLowerCase();
-    if (!trimmedEmail) {
-      onShowToast('Please provide a valid email address.', 'warning');
-      return;
+  // 2. Initialize Google Identity Services (GIS) button and prompt
+  useEffect(() => {
+    const initGIS = () => {
+      const google = (window as any).google;
+      if (google?.accounts?.id && googleClientId) {
+        try {
+          google.accounts.id.initialize({
+            client_id: googleClientId,
+            callback: (response: any) => {
+              if (response?.credential) {
+                try {
+                  const base64Url = response.credential.split('.')[1];
+                  const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+                  const jsonPayload = decodeURIComponent(
+                    atob(base64)
+                      .split('')
+                      .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+                      .join('')
+                  );
+                  const payload = JSON.parse(jsonPayload);
+                  handleGoogleAuthPayload({
+                    email: payload.email,
+                    first_name: payload.given_name || payload.name || 'User',
+                    last_name: payload.family_name || '',
+                    avatar_url: payload.picture,
+                    google_id: payload.sub,
+                  });
+                } catch (e: any) {
+                  console.error('Failed to parse Google JWT credential', e);
+                }
+              }
+            },
+            auto_select: false,
+          });
+
+          const container = document.getElementById('googleSignInBtnContainer');
+          if (container) {
+            google.accounts.id.renderButton(container, {
+              theme: 'outline',
+              size: 'large',
+              width: 340,
+              text: 'signin_with',
+              shape: 'rectangular',
+              logo_alignment: 'left',
+            });
+          }
+        } catch (e) {
+          console.warn('Google Identity Services init warning:', e);
+        }
+      }
+    };
+
+    initGIS();
+    const timer = setTimeout(initGIS, 1000);
+    return () => clearTimeout(timer);
+  }, [googleClientId]);
+
+  // 3. Direct Google OAuth Trigger: opens Google account picker popup or redirect
+  const triggerGoogleSignIn = () => {
+    setLoadingGoogle(true);
+    const google = (window as any).google;
+
+    // A. Use Google Identity Services Token Client if available (opens official Google account popup)
+    if (google?.accounts?.oauth2) {
+      try {
+        const client = google.accounts.oauth2.initTokenClient({
+          client_id: googleClientId,
+          scope: 'openid email profile',
+          prompt: 'select_account',
+          callback: async (tokenResponse: any) => {
+            if (tokenResponse?.access_token) {
+              try {
+                const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                  headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
+                });
+                const profile = await userInfoRes.json();
+                await handleGoogleAuthPayload({
+                  email: profile.email,
+                  first_name: profile.given_name || profile.name || 'User',
+                  last_name: profile.family_name || '',
+                  avatar_url: profile.picture,
+                  google_id: profile.sub,
+                });
+              } catch (err: any) {
+                onShowToast(err.message || 'Failed to retrieve Google profile', 'error');
+                setLoadingGoogle(false);
+              }
+            } else {
+              setLoadingGoogle(false);
+            }
+          },
+          error_callback: () => {
+            // If popup is blocked or fails, redirect directly to Google OAuth
+            redirectToGoogleOAuth();
+          },
+        });
+        client.requestAccessToken();
+        return;
+      } catch (e) {
+        console.warn('GIS Token client error, falling back to direct redirect:', e);
+      }
     }
 
+    // B. Direct browser redirect to Google OAuth2 accounts sign-in
+    redirectToGoogleOAuth();
+  };
+
+  const redirectToGoogleOAuth = () => {
+    const redirectUri = window.location.origin + window.location.pathname;
+    const target =
+      `https://accounts.google.com/o/oauth2/v2/auth?` +
+      `client_id=${encodeURIComponent(googleClientId)}&` +
+      `redirect_uri=${encodeURIComponent(redirectUri)}&` +
+      `response_type=token&` +
+      `scope=openid%20email%20profile&` +
+      `prompt=select_account`;
+    window.location.href = target;
+  };
+
+  // 4. Authenticate payload with backend & initiate TOTP MFA
+  const handleGoogleAuthPayload = async (payload: {
+    email: string;
+    first_name?: string;
+    last_name?: string;
+    avatar_url?: string;
+    google_id?: string;
+  }) => {
     setLoadingGoogle(true);
     try {
       const res = await api.googleAuth({
-        email: trimmedEmail,
-        first_name: trimmedEmail.split('@')[0],
-        last_name: 'User',
+        email: payload.email.trim().toLowerCase(),
+        first_name: payload.first_name || 'User',
+        last_name: payload.last_name || '',
+        avatar_url: payload.avatar_url,
+        google_id: payload.google_id,
       });
 
       if (res.mfa_required) {
@@ -81,12 +238,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           qr_code: res.qr_code,
           email: res.email,
         });
-        setShowGoogleModal(false);
         setTotpCode('');
         onShowToast(
           res.enrolled
-            ? 'Please enter your 6-digit Google Authenticator code.'
-            : 'MFA setup required. Scan the QR code to enroll.',
+            ? 'Enter your 6-digit Google Authenticator code.'
+            : 'Scan the QR code with Google Authenticator to complete enrollment.',
           'warning',
           'Two-Factor Authentication'
         );
@@ -95,13 +251,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       onShowToast(
         err.message || 'This account is not registered in the school directory. Please contact an Administrator.',
         'error',
-        'Authentication Error'
+        'Access Denied'
       );
     } finally {
       setLoadingGoogle(false);
     }
   };
 
+  // 5. Verify TOTP 6-digit rolling code
   const handleVerifyMFA = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!mfaState || totpCode.length !== 6) return;
@@ -133,14 +290,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setTimeout(() => setCopiedSecret(false), 2500);
   };
 
-  const institutionalPresets = [
-    { label: 'System Admin', email: 'admin@sentinel.edu', role: 'ADMIN' },
-    { label: 'Guidance Counselor', email: 'counselor.santos@sentinel.edu', role: 'COUNSELOR' },
-    { label: 'Grade Level Coord', email: 'glc.reyes@sentinel.edu', role: 'GLC' },
-    { label: 'Class Adviser', email: 'adviser.cruz@sentinel.edu', role: 'TEACHER' },
-    { label: 'Student (Watchlist)', email: 'student.miguel@sentinel.edu', role: 'STUDENT' },
-  ];
-
   return (
     <div className="min-h-[85vh] flex flex-col justify-center items-center px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
       <div className="max-w-md w-full space-y-6 sm:space-y-8 bg-white p-6 sm:p-8 rounded-2xl sm:rounded-3xl shadow-xl border border-slate-200">
@@ -155,43 +304,103 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           <div className="pt-1">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-[11px] font-semibold tracking-wide">
               <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-              <span>UPIS Institutional Access • Single Sign-On Protected</span>
+              <span>UPIS Institutional Access • Google SSO + MFA</span>
             </span>
           </div>
         </div>
 
-        {/* State 1: Google Sign-In Trigger (when mfaState is null) */}
+        {/* State 1: Direct Google Sign-In Trigger (when mfaState is null) */}
         {!mfaState ? (
           <div className="space-y-4 pt-2">
+            {/* Primary Google Sign-In Button */}
             <button
               type="button"
-              onClick={() => setShowGoogleModal(true)}
-              className="w-full flex items-center justify-center gap-3 py-3.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-semibold text-sm shadow-sm transition hover:shadow cursor-pointer"
+              disabled={loadingGoogle}
+              onClick={triggerGoogleSignIn}
+              className="w-full flex items-center justify-center gap-3 py-3.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-semibold text-sm shadow-sm transition hover:shadow cursor-pointer disabled:opacity-60"
             >
-              <svg className="w-5 h-5" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>Sign in with Google</span>
+              {loadingGoogle ? (
+                <>
+                  <RefreshCw className="w-5 h-5 text-indigo-600 animate-spin" />
+                  <span>Connecting to Google...</span>
+                </>
+              ) : (
+                <>
+                  <svg className="w-5 h-5" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  <span>Sign in with Google</span>
+                </>
+              )}
             </button>
 
+            {/* Embedded GIS One-Tap container (if GIS renders) */}
+            <div id="googleSignInBtnContainer" className="flex justify-center empty:hidden"></div>
+
             <p className="text-[11px] text-slate-400 text-center leading-relaxed">
-              Institutional Single Sign-On protected by Google OAuth and Google Authenticator TOTP.
+              Redirects to Google to sign in or select your logged-in Google account.
             </p>
+
+            {/* Subtle Collapsible Direct Email Fallback (for testing or emergency administrative override) */}
+            <div className="pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowDirectFallback(!showDirectFallback)}
+                className="w-full flex items-center justify-between text-[11px] font-medium text-slate-500 hover:text-slate-700 py-1 cursor-pointer"
+              >
+                <span>Direct Email Sign-in (Manual Entry)</span>
+                {showDirectFallback ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              {showDirectFallback && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (fallbackEmail.trim()) {
+                      handleGoogleAuthPayload({ email: fallbackEmail.trim() });
+                    }
+                  }}
+                  className="mt-2 space-y-2 p-3 bg-slate-50 rounded-xl border border-slate-200"
+                >
+                  <label className="block text-[10px] uppercase font-bold text-slate-500">
+                    Registered Google Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="email"
+                      required
+                      placeholder="gersanibalerwin@gmail.com"
+                      value={fallbackEmail}
+                      onChange={(e) => setFallbackEmail(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loadingGoogle || !fallbackEmail.trim()}
+                    className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-xs rounded-lg shadow-xs transition cursor-pointer"
+                  >
+                    Proceed with Email
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         ) : (
           /* State 2: TOTP MFA Flow (Google Authenticator) */
@@ -209,7 +418,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <p className="text-xs text-slate-500">
                     Scan this QR code using the Google Authenticator app on your phone.
                   </p>
-                  <p className="text-[11px] font-mono text-slate-600 font-medium">
+                  <p className="text-[11px] font-mono text-slate-600 font-semibold bg-slate-100 py-1 px-2.5 rounded-lg inline-block">
                     {mfaState.email}
                   </p>
                 </div>
@@ -264,8 +473,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </p>
                   <ol className="list-decimal list-inside space-y-1 text-amber-900/90 pl-1 leading-relaxed">
                     <li>Open <strong>Google Authenticator</strong> on your smartphone.</li>
-                    <li>Tap <strong>+</strong> and select <strong>Scan a QR code</strong> (or enter the key manually).</li>
-                    <li>Enter the 6-digit dynamic code generated in the app below.</li>
+                    <li>Tap <strong>+</strong> and select <strong>Scan a QR code</strong> (or enter key manually).</li>
+                    <li>Enter the 6-digit rolling code generated in the app below.</li>
                   </ol>
                 </div>
               </div>
@@ -355,127 +564,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Modal for Google Auth Account Selection / Verification */}
-      {showGoogleModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 space-y-4 text-xs">
-            <div className="flex justify-between items-center">
-              <div className="flex items-center gap-2">
-                <svg className="w-4 h-4" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <h3 className="font-bold text-slate-900 text-sm">Google Account Sign-In</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowGoogleModal(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-slate-500 text-[11px] leading-relaxed">
-              Sign in with your enrolled institutional Google account. Select a registered account below or enter your school Google address:
-            </p>
-
-            {googleClientId && (
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[10px] text-emerald-800 font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                <span>SSO Client Configured: <span className="font-mono">{googleClientId.slice(0, 16)}...</span></span>
-              </div>
-            )}
-
-            {/* Quick Enrolled Account Chips */}
-            <div className="space-y-1.5">
-              <label className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                Recognized Directory Accounts:
-              </label>
-              <div className="grid grid-cols-1 gap-1.5">
-                {institutionalPresets.map((preset) => (
-                  <button
-                    key={preset.email}
-                    type="button"
-                    onClick={() => {
-                      setGoogleEmail(preset.email);
-                      handleGoogleAuth(preset.email);
-                    }}
-                    disabled={loadingGoogle}
-                    className="flex items-center justify-between p-2 rounded-xl border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50 text-left transition cursor-pointer text-[11px]"
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-800">{preset.label}</span>
-                      <p className="text-[10px] text-slate-500 font-mono">{preset.email}</p>
-                    </div>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                      {preset.role}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleGoogleAuth(googleEmail);
-              }}
-              className="space-y-3 pt-2 border-t border-slate-100"
-            >
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1 text-[11px]">
-                  Or Enter Google Email
-                </label>
-                <div className="relative">
-                  <Mail className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-                  <input
-                    type="email"
-                    required
-                    placeholder="e.g. counselor.santos@sentinel.edu"
-                    value={googleEmail}
-                    onChange={(e) => setGoogleEmail(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowGoogleModal(false)}
-                  className="px-3 py-2 border border-slate-200 hover:bg-slate-50 rounded-xl text-slate-600 font-medium cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loadingGoogle || !googleEmail.trim()}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  {loadingGoogle && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{loadingGoogle ? 'Authenticating...' : 'Continue with Google'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
