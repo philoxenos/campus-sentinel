@@ -33,11 +33,14 @@ type User struct {
 	FirstName    string    `gorm:"size:100;not null" json:"first_name"`
 	LastName     string    `gorm:"size:100;not null" json:"last_name"`
 	AvatarURL    string    `gorm:"size:500" json:"avatar_url"`
-	IsActive     bool      `gorm:"default:true" json:"is_active"`
-	TOTPSecret   string    `gorm:"size:64" json:"-"`
-	TOTPEnabled  bool      `gorm:"default:false" json:"totp_enabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	IsActive         bool      `gorm:"default:true" json:"is_active"`
+	TOTPSecret       string    `gorm:"size:64" json:"-"`
+	TOTPEnabled      bool      `gorm:"default:false" json:"totp_enabled"`
+	ProfileCompleted bool      `gorm:"default:false" json:"profile_completed"`
+	PhoneNumber      string    `gorm:"size:50" json:"phone_number"`
+	Bio              string    `gorm:"size:255" json:"bio"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 
 	StudentProfile *StudentProfile `gorm:"foreignKey:UserID" json:"student_profile,omitempty"`
 }

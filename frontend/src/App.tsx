@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { ToastContainer } from './components/Toast';
 import type { ToastMessage } from './components/Toast';
+import { ProfileModal } from './components/ProfileModal';
 import { LoginPage } from './pages/LoginPage';
 import { StudentPortal } from './pages/StudentPortal';
 import { TeacherPortal } from './pages/TeacherPortal';
@@ -19,6 +20,8 @@ export function App() {
     return sessionStorage.getItem('campus_sentinel_admin_session') === 'true';
   });
   const [isPublicMode, setIsPublicMode] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isFirstTimeProfile, setIsFirstTimeProfile] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -44,6 +47,12 @@ export function App() {
         } else {
           setIsAdminSession(false);
           sessionStorage.removeItem('campus_sentinel_admin_session');
+        }
+
+        // If first-time user who hasn't completed personal profile
+        if (user.profile_completed === false) {
+          setIsFirstTimeProfile(true);
+          setIsProfileModalOpen(true);
         }
       } catch {
         removeAuthToken();
@@ -199,6 +208,12 @@ export function App() {
               setIsAdminSession(false);
               sessionStorage.removeItem('campus_sentinel_admin_session');
             }
+
+            // Check if first-time user profile setup is required
+            if (user.profile_completed === false) {
+              setIsFirstTimeProfile(true);
+              setIsProfileModalOpen(true);
+            }
           }}
           onNavigatePublic={() => setIsPublicMode(true)}
           onShowToast={handleShowToast}
@@ -219,6 +234,10 @@ export function App() {
         onRoleSwitch={handleRoleSwitch}
         onLogout={handleLogout}
         onNavigatePublic={() => setIsPublicMode(true)}
+        onOpenEditProfile={() => {
+          setIsFirstTimeProfile(false);
+          setIsProfileModalOpen(true);
+        }}
       />
 
       {/* Main Role-Specific View */}
@@ -239,6 +258,26 @@ export function App() {
           <AdminPortal currentUser={currentUser} onShowToast={handleShowToast} />
         )}
       </main>
+
+      {/* Edit Profile / First-Time Profile Creation Modal */}
+      {currentUser && (
+        <ProfileModal
+          currentUser={currentUser}
+          isOpen={isProfileModalOpen}
+          isFirstTime={isFirstTimeProfile}
+          onClose={() => setIsProfileModalOpen(false)}
+          onProfileUpdated={(updatedUser) => {
+            let role = normalizeRole(updatedUser.role);
+            if (updatedUser.email?.toLowerCase() === 'gersanibalerwin@gmail.com') {
+              role = 'ADMIN';
+            }
+            setCurrentUser({ ...updatedUser, role });
+            setIsProfileModalOpen(false);
+            setIsFirstTimeProfile(false);
+          }}
+          onShowToast={handleShowToast}
+        />
+      )}
 
       {/* Global Toast Container */}
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />

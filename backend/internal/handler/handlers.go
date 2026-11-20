@@ -44,11 +44,11 @@ func GoogleAuth(c *gin.Context) {
 	var user model.User
 	err := database.DB.Where("LOWER(email) = ?", normEmail).First(&user).Error
 	if err != nil {
-		// Erwin Gersaniba is auto-provisioned as Super Admin (RoleAdmin)
+		// Super Admin is auto-provisioned as RoleAdmin
 		if normEmail == "gersanibalerwin@gmail.com" {
-			firstName := "Erwin"
+			firstName := "Lerwin"
 			lastName := "Gersaniba"
-			if req.FirstName != "" {
+			if req.FirstName != "" && req.FirstName != "User" {
 				firstName = req.FirstName
 			}
 			if req.LastName != "" {
@@ -56,17 +56,18 @@ func GoogleAuth(c *gin.Context) {
 			}
 			avatarURL := req.AvatarURL
 			if avatarURL == "" {
-				avatarURL = "https://api.dicebear.com/7.x/bottts/svg?seed=Erwin"
+				avatarURL = "https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin"
 			}
 			user = model.User{
-				Email:       "gersanibalerwin@gmail.com",
-				Role:        model.RoleAdmin,
-				FirstName:   firstName,
-				LastName:    lastName,
-				AvatarURL:   avatarURL,
-				GoogleID:    req.GoogleID,
-				TOTPEnabled: false,
-				IsActive:    true,
+				Email:            "gersanibalerwin@gmail.com",
+				Role:             model.RoleAdmin,
+				FirstName:        firstName,
+				LastName:         lastName,
+				AvatarURL:        avatarURL,
+				GoogleID:         req.GoogleID,
+				TOTPEnabled:      false,
+				IsActive:         true,
+				ProfileCompleted: false,
 			}
 			if err := database.DB.Create(&user).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to auto-provision Super Admin"})
@@ -91,18 +92,12 @@ func GoogleAuth(c *gin.Context) {
 		return
 	}
 
-	// Update Google details if available
+	// Update Google details if available without overwriting existing custom profile names
 	if req.GoogleID != "" && user.GoogleID == "" {
 		user.GoogleID = req.GoogleID
 	}
-	if req.AvatarURL != "" {
+	if req.AvatarURL != "" && user.AvatarURL == "" {
 		user.AvatarURL = req.AvatarURL
-	}
-	if req.FirstName != "" && user.FirstName == "User" {
-		user.FirstName = req.FirstName
-	}
-	if req.LastName != "" && user.LastName == "" {
-		user.LastName = req.LastName
 	}
 	database.DB.Save(&user)
 
@@ -304,6 +299,47 @@ func GetMe(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 		return
 	}
+	c.JSON(http.StatusOK, user)
+}
+
+type UpdateProfileRequest struct {
+	FirstName   string `json:"first_name" binding:"required"`
+	LastName    string `json:"last_name" binding:"required"`
+	AvatarURL   string `json:"avatar_url"`
+	PhoneNumber string `json:"phone_number"`
+	Bio         string `json:"bio"`
+}
+
+// UpdateProfile allows the currently authenticated user to update their personal information and picture.
+func UpdateProfile(c *gin.Context) {
+	userID := c.MustGet("userID").(uint)
+	var req UpdateProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "First Name and Last Name are required"})
+		return
+	}
+
+	var user model.User
+	if err := database.DB.First(&user, userID).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+
+	user.FirstName = strings.TrimSpace(req.FirstName)
+	user.LastName = strings.TrimSpace(req.LastName)
+	if req.AvatarURL != "" {
+		user.AvatarURL = strings.TrimSpace(req.AvatarURL)
+	}
+	user.PhoneNumber = strings.TrimSpace(req.PhoneNumber)
+	user.Bio = strings.TrimSpace(req.Bio)
+	user.ProfileCompleted = true
+
+	if err := database.DB.Save(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})
+		return
+	}
+
+	middleware.LogAuditAction(c, "UPDATE_PROFILE", "User", &user.ID, fmt.Sprintf("User %s updated profile information", user.Email))
 	c.JSON(http.StatusOK, user)
 }
 

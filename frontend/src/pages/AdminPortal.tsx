@@ -232,6 +232,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
     return fullName.includes(q) || email.includes(q) || role.includes(q);
   });
 
+  const superAdminUser = users.find(u => u.email?.toLowerCase() === 'gersanibalerwin@gmail.com') || 
+    (currentUser.email?.toLowerCase() === 'gersanibalerwin@gmail.com' ? currentUser : null);
+  const superAdminName = superAdminUser ? `${superAdminUser.first_name} ${superAdminUser.last_name}` : `${currentUser.first_name} ${currentUser.last_name}`;
+  const superAdminEmail = superAdminUser ? superAdminUser.email : currentUser.email;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       
@@ -249,7 +254,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-bold text-white tracking-tight mt-0.5">
-              Erwin Gersaniba <span className="font-mono text-xs font-normal text-slate-300">(gersanibalerwin@gmail.com)</span>
+              {superAdminName} <span className="font-mono text-xs font-normal text-slate-300">({superAdminEmail})</span>
             </h2>
             <p className="text-[11px] text-slate-400 mt-0.5">
               Authorized to manage role assignments, campus branding, emergency dispatch, and early warning thresholds.
@@ -411,7 +416,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                   filteredUsers.map((u) => {
                     const isActive = u.is_active !== false;
                     const isSelf = currentUser && currentUser.id === u.id;
-                    const isErwin = u.email?.toLowerCase() === 'gersanibalerwin@gmail.com';
+                    const isSuperAdminAccount = u.email?.toLowerCase() === 'gersanibalerwin@gmail.com';
 
                     return (
                       <tr key={u.id} className={`hover:bg-slate-50/70 transition ${!isActive ? 'bg-slate-50/40 text-slate-400' : ''}`}>
@@ -424,12 +429,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                           <span className={!isActive ? 'text-slate-500 line-through' : ''}>
                             {u.first_name} {u.last_name}
                           </span>
-                          {isErwin && (
+                          {isSuperAdminAccount && (
                             <span className="text-[10px] font-bold bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded">
                               Super Admin
                             </span>
                           )}
-                          {isSelf && !isErwin && (
+                          {isSelf && !isSuperAdminAccount && (
                             <span className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">
                               You
                             </span>
@@ -439,7 +444,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                         <td className="p-3">
                           <select
                             value={normalizeRole(u.role)}
-                            disabled={!isActive || isErwin}
+                            disabled={!isActive || isSuperAdminAccount}
                             onChange={(e) => handleRoleChange(u.id, e.target.value)}
                             className="bg-white border border-slate-200 text-slate-700 text-xs rounded-lg p-1.5 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50 font-medium"
                           >
@@ -480,10 +485,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                             {/* Deactivate / Reactivate Button */}
                             {isActive ? (
                               <button
-                                disabled={isSelf || isErwin}
+                                disabled={isSelf || isSuperAdminAccount}
                                 onClick={() => setPendingStatusUser(u)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition disabled:opacity-40 cursor-pointer"
-                                title={isSelf || isErwin ? 'Super Admin cannot be deactivated' : 'Deactivate this user account'}
+                                title={isSelf || isSuperAdminAccount ? 'Super Admin cannot be deactivated' : 'Deactivate this user account'}
                               >
                                 <UserX className="w-3.5 h-3.5" />
                                 <span>Deactivate</span>
@@ -708,7 +713,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
                   <span>All configuration changes successfully saved to database!</span>
                 </span>
               ) : (
-                <span>All modifications will be logged under Erwin Gersaniba (ADMIN) in the security audit trail.</span>
+                <span>All modifications will be logged under {currentUser.first_name} {currentUser.last_name} ({currentUser.role}) in the security audit trail.</span>
               )}
             </div>
 

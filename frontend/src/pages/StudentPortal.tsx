@@ -417,7 +417,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({ currentUser, onSho
               <div className="space-y-0.5">
                 <span className="font-bold block">🔒 Confidentiality & Privacy Notice</span>
                 <span className="text-indigo-800 leading-relaxed block">
-                  Your daily mood entries and reflection notes are strictly private between you and your assigned Guidance Counselor ({currentUser.student_profile?.assigned_counselor ? `${currentUser.student_profile.assigned_counselor.first_name} ${currentUser.student_profile.assigned_counselor.last_name}` : 'Maria Santos'}). Subject teachers, class advisers, and other students cannot view your individual mood logs.
+                  Your daily mood entries and reflection notes are strictly private between you and your assigned Guidance Counselor ({currentUser.student_profile?.assigned_counselor ? `${currentUser.student_profile.assigned_counselor.first_name} ${currentUser.student_profile.assigned_counselor.last_name}` : 'Guidance Counseling Office'}). Subject teachers, class advisers, and other students cannot view your individual mood logs.
                 </span>
               </div>
             </div>

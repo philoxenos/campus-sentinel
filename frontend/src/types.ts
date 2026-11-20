@@ -23,6 +23,9 @@ export interface User {
   avatar_url?: string;
   is_active: boolean;
   totp_enabled?: boolean;
+  profile_completed?: boolean;
+  phone_number?: string;
+  bio?: string;
   student_profile?: StudentProfile;
 }
 

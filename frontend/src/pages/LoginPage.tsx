@@ -92,64 +92,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   }, []);
 
-  // 2. Initialize Google Identity Services (GIS) button and prompt
-  useEffect(() => {
-    const initGIS = () => {
-      const google = (window as any).google;
-      if (google?.accounts?.id && googleClientId) {
-        try {
-          google.accounts.id.initialize({
-            client_id: googleClientId,
-            callback: (response: any) => {
-              if (response?.credential) {
-                try {
-                  const base64Url = response.credential.split('.')[1];
-                  const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-                  const jsonPayload = decodeURIComponent(
-                    atob(base64)
-                      .split('')
-                      .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-                      .join('')
-                  );
-                  const payload = JSON.parse(jsonPayload);
-                  handleGoogleAuthPayload({
-                    email: payload.email,
-                    first_name: payload.given_name || payload.name || 'User',
-                    last_name: payload.family_name || '',
-                    avatar_url: payload.picture,
-                    google_id: payload.sub,
-                  });
-                } catch (e: any) {
-                  console.error('Failed to parse Google JWT credential', e);
-                }
-              }
-            },
-            auto_select: false,
-          });
-
-          const container = document.getElementById('googleSignInBtnContainer');
-          if (container) {
-            google.accounts.id.renderButton(container, {
-              theme: 'outline',
-              size: 'large',
-              width: 340,
-              text: 'signin_with',
-              shape: 'rectangular',
-              logo_alignment: 'left',
-            });
-          }
-        } catch (e) {
-          console.warn('Google Identity Services init warning:', e);
-        }
-      }
-    };
-
-    initGIS();
-    const timer = setTimeout(initGIS, 1000);
-    return () => clearTimeout(timer);
-  }, [googleClientId]);
-
-  // 3. Direct Google OAuth Trigger: opens Google account picker popup or redirect
+  // 2. Direct Google OAuth Trigger: opens Google account picker popup or redirect
   const triggerGoogleSignIn = () => {
     setLoadingGoogle(true);
     const google = (window as any).google;
@@ -348,9 +291,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </>
               )}
             </button>
-
-            {/* Embedded GIS One-Tap container (if GIS renders) */}
-            <div id="googleSignInBtnContainer" className="flex justify-center empty:hidden"></div>
 
             <p className="text-[11px] text-slate-400 text-center leading-relaxed">
               Redirects to Google to sign in or select your logged-in Google account.

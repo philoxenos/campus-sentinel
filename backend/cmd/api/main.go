@@ -67,6 +67,7 @@ func main() {
 		protected.Use(middleware.AuthMiddleware())
 		{
 			protected.GET("/auth/me", handler.GetMe)
+			protected.PUT("/auth/profile", handler.UpdateProfile)
 
 			// Kudos Wall
 			protected.GET("/kudos", handler.GetKudos)

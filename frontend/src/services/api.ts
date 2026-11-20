@@ -83,7 +83,18 @@ export const api = {
   demoSwitch: (role: string) =>
     request<{ token: string; user: any }>(`/auth/demo-switch?role=${role}`),
 
-  getMe: () => request<any>('/auth/me'),
+  getMe: () => request<User>('/auth/me'),
+  updateProfile: (payload: {
+    first_name: string;
+    last_name: string;
+    avatar_url?: string;
+    phone_number?: string;
+    bio?: string;
+  }): Promise<User> =>
+    request<User>('/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   // Kudos Wall
   getKudos: () => request<any[]>('/kudos'),

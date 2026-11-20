@@ -60,6 +60,7 @@ func setupAuthRouter() *gin.Engine {
 		protected := api.Group("/")
 		protected.Use(middleware.AuthMiddleware())
 		{
+			protected.PUT("/auth/profile", UpdateProfile)
 			admin := protected.Group("/admin")
 			admin.Use(middleware.RequireRole(model.RoleAdmin))
 			{
@@ -389,6 +390,50 @@ func TestAuthMFAFlow(t *testing.T) {
 		db.First(&reloadedUser, createdUser.ID)
 		if reloadedUser.TOTPEnabled || reloadedUser.TOTPSecret != "" {
 			t.Fatalf("Expected TOTPEnabled=false and empty secret, got enabled=%v secret=%s", reloadedUser.TOTPEnabled, reloadedUser.TOTPSecret)
+		}
+	})
+
+	t.Run("UpdateProfile updates user personal info and picture", func(t *testing.T) {
+		profileUser := model.User{
+			Email:     "profiler@sentinel.edu",
+			Role:      model.RoleStudent,
+			FirstName: "Initial",
+			LastName:  "Student",
+			IsActive:  true,
+		}
+		db.Create(&profileUser)
+
+		token, err := middleware.GenerateJWT(profileUser)
+		if err != nil {
+			t.Fatalf("Failed to generate JWT: %v", err)
+		}
+
+		profilePayload := map[string]string{
+			"first_name":   "Lerwin",
+			"last_name":    "Gersaniba",
+			"avatar_url":   "https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin",
+			"phone_number": "0917-555-1234",
+			"bio":          "System Super Administrator",
+		}
+		body, _ := json.Marshal(profilePayload)
+
+		req, _ := http.NewRequest(http.MethodPut, "/api/auth/profile", bytes.NewBuffer(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("Expected 200 for UpdateProfile, got %d: %s", w.Code, w.Body.String())
+		}
+
+		var updated model.User
+		db.First(&updated, profileUser.ID)
+		if updated.FirstName != "Lerwin" || updated.LastName != "Gersaniba" || !updated.ProfileCompleted {
+			t.Fatalf("UpdateProfile did not persist: firstName=%s, lastName=%s, completed=%v", updated.FirstName, updated.LastName, updated.ProfileCompleted)
+		}
+		if updated.PhoneNumber != "0917-555-1234" || updated.Bio != "System Super Administrator" {
+			t.Fatalf("Phone or bio not persisted: phone=%s, bio=%s", updated.PhoneNumber, updated.Bio)
 		}
 	})
 }

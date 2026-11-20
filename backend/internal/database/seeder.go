@@ -22,13 +22,14 @@ func SeedSyntheticData(db *gorm.DB) {
 
 	// 1. Staff and Counselors (Authentication handled via Google OAuth + TOTP; passwords omitted)
 	superAdmin := model.User{
-		Email:       "gersanibalerwin@gmail.com",
-		Role:        model.RoleAdmin,
-		FirstName:   "Erwin",
-		LastName:    "Gersaniba",
-		AvatarURL:   "https://api.dicebear.com/7.x/bottts/svg?seed=Erwin",
-		TOTPEnabled: false,
-		IsActive:    true,
+		Email:            "gersanibalerwin@gmail.com",
+		Role:             model.RoleAdmin,
+		FirstName:        "Lerwin",
+		LastName:         "Gersaniba",
+		AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin",
+		TOTPEnabled:      false,
+		IsActive:         true,
+		ProfileCompleted: true,
 	}
 	admin := model.User{
 		Email:       "admin@sentinel.edu",
@@ -477,18 +478,19 @@ func SeedSyntheticData(db *gorm.DB) {
 	log.Println("[Seeder] Successfully seeded synthetic dataset for Campus Sentinel!")
 }
 
-// EnsureSuperAdmin guarantees that Erwin Gersaniba (gersanibalerwin@gmail.com) exists as active RoleAdmin.
+// EnsureSuperAdmin guarantees that Lerwin Gersaniba (gersanibalerwin@gmail.com) exists as active RoleAdmin.
 func EnsureSuperAdmin(db *gorm.DB) {
 	var erwin model.User
 	if err := db.Where("LOWER(email) = LOWER(?)", "gersanibalerwin@gmail.com").First(&erwin).Error; err != nil {
 		erwin = model.User{
-			Email:       "gersanibalerwin@gmail.com",
-			Role:        model.RoleAdmin,
-			FirstName:   "Erwin",
-			LastName:    "Gersaniba",
-			AvatarURL:   "https://api.dicebear.com/7.x/bottts/svg?seed=Erwin",
-			TOTPEnabled: false,
-			IsActive:    true,
+			Email:            "gersanibalerwin@gmail.com",
+			Role:             model.RoleAdmin,
+			FirstName:        "Lerwin",
+			LastName:         "Gersaniba",
+			AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin",
+			TOTPEnabled:      false,
+			IsActive:         true,
+			ProfileCompleted: true,
 		}
 		if err := db.Create(&erwin).Error; err != nil {
 			log.Printf("[Seeder] Error auto-provisioning Super Admin: %v\n", err)
@@ -496,6 +498,7 @@ func EnsureSuperAdmin(db *gorm.DB) {
 			log.Println("[Seeder] Super Admin 'gersanibalerwin@gmail.com' successfully provisioned.")
 		}
 	} else {
+		// Update permissions without overwriting any custom name user already set in DB
 		if erwin.Role != model.RoleAdmin || !erwin.IsActive {
 			erwin.Role = model.RoleAdmin
 			erwin.IsActive = true
