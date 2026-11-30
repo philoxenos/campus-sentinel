@@ -1,797 +1,923 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Users, ShieldCheck, Activity, Search, RefreshCw, 
-  UserX, UserCheck, AlertTriangle, CheckCircle2, Plus, KeyRound,
-  Sliders, School, PhoneCall, ShieldAlert, Save, Download,
-  Check
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Database,
+  FileSpreadsheet,
+  GraduationCap,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Settings,
+  Shield,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Users,
 } from 'lucide-react';
+import type {
+  ClassGroup,
+  ConsentRecord,
+  QuoteItem,
+  Role,
+  SecurityAuditLog,
+  StudentProfile,
+  User,
+  VerseItem,
+} from '../types';
 import { api } from '../services/api';
-import type { User, AuditLog, Role } from '../types';
-import { normalizeRole } from '../types';
+import { useSettings } from '../contexts/SettingsContext';
 
 interface AdminPortalProps {
-  currentUser: User;
-  onShowToast: (message: string, type: 'error' | 'success' | 'warning', title?: string) => void;
+  user: User;
+  onSuccess: (msg: string) => void;
+  onError: (msg: string) => void;
 }
 
-export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToast }) => {
-  const [activeTab, setActiveTab] = useState<'users' | 'settings' | 'audit'>('users');
+type Tab = 'USERS' | 'CONSENTS' | 'CLASSES_CSV' | 'SETTINGS' | 'LIBRARIES' | 'RETENTION' | 'AUDIT';
+
+export function AdminPortal({ user, onSuccess, onError }: AdminPortalProps) {
+  const { refreshSettings } = useSettings();
+  const [tab, setTab] = useState<Tab>('USERS');
+
+  // Users & RBAC
   const [users, setUsers] = useState<User[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [searchUser, setSearchUser] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'deactivated'>('all');
+  const [superAdminEmail, setSuperAdminEmail] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newFirst, setNewFirst] = useState('');
+  const [newLast, setNewLast] = useState('');
+  const [newRole, setNewRole] = useState<Role>('TEACHER');
+  const [newGLC, setNewGLC] = useState(false);
+  const [newGLCGrade, setNewGLCGrade] = useState<string>('9');
+  const [newSWC, setNewSWC] = useState(false);
+  const [newSWCGrade, setNewSWCGrade] = useState<string>('9');
+  const [newGStart, setNewGStart] = useState('7');
+  const [newGEnd, setNewGEnd] = useState('8');
 
-  // Deactivation / Activation confirmation modal
-  const [pendingStatusUser, setPendingStatusUser] = useState<User | null>(null);
-  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  // Consents
+  const [consents, setConsents] = useState<StudentProfile[]>([]);
+  const [consentDrafts, setConsentDrafts] = useState<Record<number, { status: string; given_by: string; relationship: string }>>({});
 
-  // Enroll User Modal
-  const [showEnrollModal, setShowEnrollModal] = useState(false);
-  const [enrollEmail, setEnrollEmail] = useState('');
-  const [enrollFirstName, setEnrollFirstName] = useState('');
-  const [enrollLastName, setEnrollLastName] = useState('');
-  const [enrollRole, setEnrollRole] = useState<Role>('STUDENT');
-  const [isEnrolling, setIsEnrolling] = useState(false);
-  const [resettingMfaUserId, setResettingMfaUserId] = useState<number | null>(null);
+  // Classes & CSV Import
+  const [classes, setClasses] = useState<ClassGroup[]>([]);
+  const [newClassGrade, setNewClassGrade] = useState(7);
+  const [newClassSec, setNewClassSec] = useState('');
+  const [newClassAdviserId, setNewClassAdviserId] = useState('');
 
-  // Super Admin System Configuration & Customization
-  const [settings, setSettings] = useState<Record<string, string>>({
-    school_name: 'University of the Philippines Integrated School',
-    school_short_name: 'UPIS',
-    system_title: 'CAMPUS SENTINEL',
-    system_tagline: 'Academic Behavioral Monitoring & Student Safety System',
-    academic_year: '2026-2027',
-    academic_quarter: 'Quarter 2',
-    emergency_campus_security: '(02) 8981-8500 loc. 4000',
-    emergency_national: '911',
-    emergency_crisis_hotline: '1553 (0917-899-USAP)',
-    guidance_office_location: 'Room 204, Administration Bldg.',
-    guidance_office_email: 'guidance@sentinel.edu',
-    alert_absence_threshold: '3',
-    allow_public_submissions: 'true',
-    super_admin_email: 'gersanibalerwin@gmail.com',
-  });
-  const [stats, setStats] = useState<any>(null);
-  const [isSavingSettings, setIsSavingSettings] = useState(false);
-  const [settingsSaved, setSettingsSaved] = useState(false);
+  const [csvScope, setCsvScope] = useState<'WHOLE_SCHOOL' | 'SPECIFIC_GRADE'>('WHOLE_SCHOOL');
+  const [csvTargetGrade, setCsvTargetGrade] = useState(7);
+  const [csvYear, setCsvYear] = useState('2026-2027');
+  const [csvText, setCsvText] = useState(
+    'student_id_number,email,first_name,last_name,grade_level,section_name,adviser_email\nUPIS-2027-701,student.new7@sentinel.edu,Marco,Reyes,7,Sapphire,adviser.cruz@sentinel.edu'
+  );
+  const [csvPreview, setCsvPreview] = useState<{
+    scope: string;
+    target_grade: number;
+    new_students: Array<Record<string, unknown>>;
+    promoted_or_updated: Array<Record<string, unknown>>;
+    unchanged: Array<Record<string, unknown>>;
+    missing_from_csv: Array<{ student_id: number; student_id_number: string; name: string; grade_level: number; section_name: string }>;
+    errors: string[];
+  } | null>(null);
+  const [archiveIds, setArchiveIds] = useState<number[]>([]);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  // Settings
+  const [settingsRows, setSettingsRows] = useState<Array<{ id: number; key: string; value: string; category: string }>>([]);
+  const [settingsEdits, setSettingsEdits] = useState<Record<string, string>>({});
 
-  const loadData = async () => {
+  // Curated Libraries
+  const [verses, setVerses] = useState<VerseItem[]>([]);
+  const [quotes, setQuotes] = useState<QuoteItem[]>([]);
+  const [vCat, setVCat] = useState('ANXIETY');
+  const [vRef, setVRef] = useState('');
+  const [vText, setVText] = useState('');
+  const [qCat, setQCat] = useState('GENERAL');
+  const [qAttr, setQAttr] = useState('');
+  const [qText, setQText] = useState('');
+
+  // Retention & Audit
+  const [retPreview, setRetPreview] = useState<{
+    cutoffs: Record<string, string>;
+    eligible_counts: { absences: number; moods: number; vents: number; closed_concerns: number; open_cases_protected: number };
+  } | null>(null);
+  const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
+
+  const loadTab = useCallback(async (active: Tab) => {
     try {
-      const [uList, logs, settingsRes, statsRes] = await Promise.all([
-        api.getUsers().catch(() => []),
-        api.getAuditLogs().catch(() => []),
-        api.getSystemSettings().catch(() => ({ settings: {} })),
-        api.getSystemStats().catch(() => null),
-      ]);
-      setUsers(uList);
-      setAuditLogs(logs);
-      if (settingsRes?.settings && Object.keys(settingsRes.settings).length > 0) {
-        setSettings(prev => ({ ...prev, ...settingsRes.settings }));
-      }
-      if (statsRes) {
-        setStats(statsRes);
+      if (active === 'USERS') {
+        const res = await api.admin.getUsers();
+        setUsers(res.users || []);
+        setSuperAdminEmail(res.super_admin_email || '');
+      } else if (active === 'CONSENTS') {
+        const res = await api.admin.getConsents();
+        const list = res.students || [];
+        setConsents(list);
+        const init: Record<number, { status: string; given_by: string; relationship: string }> = {};
+        for (const s of list) {
+          const rec: ConsentRecord | undefined = s.user?.consent_record;
+          init[s.user_id] = {
+            status: rec?.status || 'PENDING',
+            given_by: rec?.given_by || '',
+            relationship: rec?.relationship || 'Parent/Guardian',
+          };
+        }
+        setConsentDrafts(init);
+      } else if (active === 'CLASSES_CSV') {
+        const [cRes, uRes] = await Promise.all([api.admin.getClasses(), api.admin.getUsers()]);
+        setClasses(cRes.classes || []);
+        setUsers(uRes.users || []);
+      } else if (active === 'SETTINGS') {
+        const res = await api.admin.getSettings();
+        setSettingsRows(res.settings || []);
+        const map: Record<string, string> = {};
+        for (const s of res.settings || []) map[s.key] = s.value;
+        setSettingsEdits(map);
+      } else if (active === 'LIBRARIES') {
+        const [vRes, qRes] = await Promise.all([api.admin.getVerses(), api.admin.getQuotes()]);
+        setVerses(vRes.verses || []);
+        setQuotes(qRes.quotes || []);
+      } else if (active === 'RETENTION') {
+        const res = await api.admin.previewRetention();
+        setRetPreview(res);
+      } else if (active === 'AUDIT') {
+        const res = await api.admin.getAuditLogs();
+        setAuditLogs(res.logs || []);
       }
     } catch (err) {
-      console.error(err);
+      onError(err instanceof Error ? err.message : 'Failed loading Admin view.');
     }
-  };
+  }, [onError]);
 
-  const handleRoleChange = async (userId: number, newRole: string) => {
-    try {
-      await api.updateUserRole(userId, newRole);
-      setUsers(prev => prev.map(u => (u.id === userId ? { ...u, role: newRole as any } : u)));
-      onShowToast(`User role updated to ${newRole}. Recorded in audit trail.`, 'success', 'RBAC Updated');
-      const updatedLogs = await api.getAuditLogs();
-      setAuditLogs(updatedLogs);
-    } catch (err: any) {
-      onShowToast(err.message || 'Failed to update role', 'error');
-    }
-  };
+  useEffect(() => {
+    void loadTab(tab);
+  }, [tab, loadTab]);
 
-  const handleConfirmStatusToggle = async () => {
-    if (!pendingStatusUser) return;
-    const target = pendingStatusUser;
-    const nextStatus = !target.is_active;
-
-    setIsUpdatingStatus(true);
-    try {
-      const updated = await api.updateUserStatus(target.id, nextStatus);
-      setUsers(prev => prev.map(u => (u.id === target.id ? { ...u, is_active: updated.is_active } : u)));
-      const actionWord = nextStatus ? 'activated' : 'deactivated';
-      onShowToast(
-        `Account for ${target.first_name} ${target.last_name} (${target.email}) has been ${actionWord}. Recorded in audit trail.`,
-        nextStatus ? 'success' : 'warning',
-        `Account ${nextStatus ? 'Activated' : 'Deactivated'}`
-      );
-      setPendingStatusUser(null);
-      const updatedLogs = await api.getAuditLogs();
-      setAuditLogs(updatedLogs);
-    } catch (err: any) {
-      onShowToast(err.message || 'Failed to update account status', 'error');
-    } finally {
-      setIsUpdatingStatus(false);
-    }
-  };
-
-  const handleEnrollUser = async (e: React.FormEvent) => {
+  const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!enrollEmail.trim() || !enrollFirstName.trim() || !enrollLastName.trim()) {
-      onShowToast('Please fill in all required fields (Email, First Name, Last Name).', 'error');
-      return;
-    }
-
-    setIsEnrolling(true);
     try {
-      const newUser = await api.createUser({
-        email: enrollEmail.trim().toLowerCase(),
-        first_name: enrollFirstName.trim(),
-        last_name: enrollLastName.trim(),
-        role: enrollRole,
+      await api.admin.createUser({
+        email: newEmail.trim(),
+        first_name: newFirst.trim(),
+        last_name: newLast.trim(),
+        role: newRole,
+        assigned_grade_start: newRole === 'COUNSELOR' ? Number(newGStart) : null,
+        assigned_grade_end: newRole === 'COUNSELOR' ? Number(newGEnd) : null,
+        is_glc: newRole === 'TEACHER' && newGLC,
+        glc_grade_level: newRole === 'TEACHER' && newGLC ? Number(newGLCGrade) : null,
+        is_swc_member: newRole === 'TEACHER' && newSWC,
+        swc_grade_level: newRole === 'TEACHER' && newSWC ? Number(newSWCGrade) : null,
       });
-
-      setUsers(prev => [newUser, ...prev.filter(u => u.id !== newUser.id)]);
-      onShowToast(
-        `User ${newUser.first_name} ${newUser.last_name} enrolled successfully with role ${newUser.role}.`,
-        'success',
-        'User Enrolled'
-      );
-      setEnrollEmail('');
-      setEnrollFirstName('');
-      setEnrollLastName('');
-      setEnrollRole('STUDENT');
-      setShowEnrollModal(false);
-
-      const updatedLogs = await api.getAuditLogs();
-      setAuditLogs(updatedLogs);
-    } catch (err: any) {
-      onShowToast(err.message || 'Failed to enroll user', 'error');
-    } finally {
-      setIsEnrolling(false);
+      setNewEmail('');
+      setNewFirst('');
+      setNewLast('');
+      onSuccess('Institutional account provisioned.');
+      await loadTab('USERS');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed creating user.');
     }
   };
 
-  const handleResetMFA = async (targetUser: User) => {
-    setResettingMfaUserId(targetUser.id);
+  const handleToggleUserStatus = async (u: User) => {
     try {
-      await api.resetUserMFA(targetUser.id);
-      onShowToast(
-        `MFA has been reset for ${targetUser.first_name} ${targetUser.last_name}. They will scan a new QR code on their next login.`,
-        'success',
-        'MFA Reset'
+      await api.admin.updateUserStatus(u.id, !u.is_active);
+      onSuccess(`${u.email} marked ${!u.is_active ? 'Active' : 'Deactivated'}.`);
+      await loadTab('USERS');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed changing user status.');
+    }
+  };
+
+  const handleToggleTeacherFlag = async (u: User, flag: 'GLC' | 'SWC') => {
+    try {
+      await api.admin.updateUserRoleFlags(u.id, {
+        role: u.role,
+        is_glc: flag === 'GLC' ? !u.is_glc : u.is_glc,
+        glc_grade_level: u.glc_grade_level ?? 9,
+        is_swc_member: flag === 'SWC' ? !u.is_swc_member : u.is_swc_member,
+        swc_grade_level: u.swc_grade_level ?? 9,
+      });
+      onSuccess(`Updated ${flag} flag for ${u.first_name} ${u.last_name}.`);
+      await loadTab('USERS');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed updating role flags.');
+    }
+  };
+
+  const handleResetMFA = async (u: User) => {
+    try {
+      await api.admin.resetUserMFA(u.id);
+      onSuccess(`Reset TOTP MFA enrollment for ${u.email}.`);
+      await loadTab('USERS');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed resetting MFA.');
+    }
+  };
+
+  const handleSaveConsent = async (studentId: number) => {
+    const draft = consentDrafts[studentId];
+    if (!draft) return;
+    try {
+      const res = await api.admin.updateConsent(studentId, draft);
+      onSuccess(`Consent saved (${res.consent_record.status} · Account ${res.student_active ? 'Active' : 'Inactive'}).`);
+      await loadTab('CONSENTS');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed saving consent.');
+    }
+  };
+
+  const handleCreateClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newClassSec.trim()) return;
+    try {
+      await api.admin.createClass({
+        grade_level: newClassGrade,
+        section_name: newClassSec.trim(),
+        adviser_id: newClassAdviserId ? Number(newClassAdviserId) : null,
+      });
+      setNewClassSec('');
+      onSuccess('Class created.');
+      await loadTab('CLASSES_CSV');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed creating class.');
+    }
+  };
+
+  const handlePreviewCSV = async () => {
+    try {
+      const res = await api.admin.previewCSVImport({
+        scope: csvScope,
+        target_grade: csvScope === 'SPECIFIC_GRADE' ? csvTargetGrade : 0,
+        csv_content: csvText,
+      });
+      setCsvPreview(res);
+      setArchiveIds([]);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed parsing CSV.');
+    }
+  };
+
+  const handleCommitCSV = async () => {
+    try {
+      const res = await api.admin.commitCSVImport({
+        scope: csvScope,
+        target_grade: csvScope === 'SPECIFIC_GRADE' ? csvTargetGrade : 0,
+        academic_year: csvYear,
+        csv_content: csvText,
+        archive_missing_ids: archiveIds,
+      });
+      setCsvPreview(null);
+      onSuccess(
+        `CSV Merged! Created: ${res.created}, Promoted/Updated: ${res.updated}, Case Handoffs Logged: ${res.handoffs}, Archived: ${res.archived}.`
       );
-      const updatedLogs = await api.getAuditLogs();
-      setAuditLogs(updatedLogs);
-    } catch (err: any) {
-      onShowToast(err.message || 'Failed to reset MFA', 'error');
-    } finally {
-      setResettingMfaUserId(null);
+      await loadTab('CLASSES_CSV');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'CSV commit failed.');
+    }
+  };
+
+  const handleGraduateG12 = async () => {
+    try {
+      const res = await api.admin.graduateGrade12();
+      onSuccess(`Graduated ${res.graduated_count} Grade 12 student accounts cleanly.`);
+      await loadTab('CLASSES_CSV');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed graduating Grade 12.');
     }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSavingSettings(true);
     try {
-      await api.updateSystemSettings(settings);
-      setSettingsSaved(true);
-      setTimeout(() => setSettingsSaved(false), 3000);
-      onShowToast('System customization and campus settings saved successfully!', 'success', 'Settings Applied');
-      const updatedLogs = await api.getAuditLogs();
-      setAuditLogs(updatedLogs);
-    } catch (err: any) {
-      onShowToast(err.message || 'Failed to save system settings', 'error');
-    } finally {
-      setIsSavingSettings(false);
+      await api.admin.updateSettings(settingsEdits);
+      await refreshSettings();
+      onSuccess('System configuration saved & applied live!');
+      await loadTab('SETTINGS');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed saving settings.');
     }
   };
 
-  const handleExportAuditLogs = () => {
-    if (auditLogs.length === 0) {
-      onShowToast('No audit logs available to export.', 'warning');
-      return;
+  const handleAddVerse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api.admin.createVerse({ emotion_category: vCat, reference: vRef, verse_text: vText, is_daily_suitable: true });
+      setVRef('');
+      setVText('');
+      onSuccess('Added scripture verse.');
+      await loadTab('LIBRARIES');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed adding verse.');
     }
-    const headers = ['ID', 'Timestamp', 'ActorEmail', 'ActorRole', 'ActionType', 'TargetResource', 'IPAddress', 'Metadata'];
-    const rows = auditLogs.map(l => [
-      l.id,
-      new Date(l.created_at).toISOString(),
-      `"${l.actor_email}"`,
-      l.actor_role,
-      l.action_type,
-      l.target_resource,
-      l.ip_address,
-      `"${(l.metadata || '').replace(/"/g, '""')}"`,
-    ]);
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `campus-sentinel-audit-trail-${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    onShowToast('Audit log export initiated successfully.', 'success', 'Export Complete');
   };
 
-  const activeCount = users.filter(u => u.is_active !== false).length;
-  const deactivatedCount = users.filter(u => u.is_active === false).length;
+  const handleAddQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api.admin.createQuote({ emotion_category: qCat, attribution: qAttr, quote_text: qText, is_daily_suitable: true });
+      setQAttr('');
+      setQText('');
+      onSuccess('Added reflection quote.');
+      await loadTab('LIBRARIES');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed adding quote.');
+    }
+  };
 
-  const filteredUsers = users.filter(u => {
-    if (statusFilter === 'active' && u.is_active === false) return false;
-    if (statusFilter === 'deactivated' && u.is_active !== false) return false;
+  const handleExecuteRetention = async () => {
+    try {
+      const res = await api.admin.executeRetention();
+      onSuccess(
+        `Retention Disposal complete: ${res.purged_absences} absences, ${res.purged_moods} moods, ${res.purged_vents} vents, ${res.scrubbed_concerns} concerns scrubbed. Protected ${res.protected_open_cases} open case cohorts.`
+      );
+      await loadTab('RETENTION');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Retention execution failed.');
+    }
+  };
 
-    if (!searchUser) return true;
-    const q = searchUser.toLowerCase();
-    const fullName = `${u.first_name || ''} ${u.last_name || ''}`.toLowerCase();
-    const email = (u.email || '').toLowerCase();
-    const role = (u.role || '').toLowerCase();
-    return fullName.includes(q) || email.includes(q) || role.includes(q);
-  });
-
-  const superAdminUser = users.find(u => u.email?.toLowerCase() === 'gersanibalerwin@gmail.com') || 
-    (currentUser.email?.toLowerCase() === 'gersanibalerwin@gmail.com' ? currentUser : null);
-  const superAdminName = superAdminUser ? `${superAdminUser.first_name} ${superAdminUser.last_name}` : `${currentUser.first_name} ${currentUser.last_name}`;
-  const superAdminEmail = superAdminUser ? superAdminUser.email : currentUser.email;
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      if (typeof ev.target?.result === 'string') setCsvText(ev.target.result);
+    };
+    reader.readAsText(file);
+  };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      
-      {/* Super Admin Identification Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-4 sm:p-5 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-rose-500/20 border border-rose-400/30 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-6 h-6 text-rose-400" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-widest text-rose-400">Super Administrator</span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
-                Full Control
-              </span>
-            </div>
-            <h2 className="text-base sm:text-lg font-bold text-white tracking-tight mt-0.5">
-              {superAdminName} <span className="font-mono text-xs font-normal text-slate-300">({superAdminEmail})</span>
-            </h2>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Authorized to manage role assignments, campus branding, emergency dispatch, and early warning thresholds.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-400 font-mono text-[11px]">Active Session: {currentUser.email}</span>
-        </div>
-      </div>
-
-      {/* Header & Quick Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Strict Least Privilege Header */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 shadow-xs">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <span>Administration & System Configuration</span>
-          </h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-lg font-bold text-slate-900">System Administration &amp; Governance</h1>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+              <Lock className="w-3 h-3" /> Zero Clinical Data Access (Option A)
+            </span>
+          </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Role-Based Access Control (RBAC), Campus Customization, and Immutable Data Privacy Audit Trail.
+            RBAC · RA 10173 Parent Consents · Yearly CSV Rollover · Risk Rules &amp; Branding · Retention &amp; Technical Audit
           </p>
         </div>
 
-        <button
-          onClick={loadData}
-          className="w-full sm:w-auto px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
-          <span>Refresh Data</span>
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex border-b border-slate-200 gap-2 sm:gap-4 text-xs sm:text-sm font-semibold overflow-x-auto pb-px no-scrollbar whitespace-nowrap">
-        <button
-          onClick={() => setActiveTab('users')}
-          className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 cursor-pointer ${
-            activeTab === 'users'
-              ? 'border-rose-600 text-rose-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>User Directory & Status ({users.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('settings')}
-          className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 cursor-pointer ${
-            activeTab === 'settings'
-              ? 'border-rose-600 text-rose-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Sliders className="w-4 h-4" />
-          <span>Campus Customization & Settings</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('audit')}
-          className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition shrink-0 cursor-pointer ${
-            activeTab === 'audit'
-              ? 'border-rose-600 text-rose-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Activity className="w-4 h-4" />
-          <span>Data Privacy Audit Trail ({auditLogs.length})</span>
-        </button>
-      </div>
-
-      {/* Tab 1: Users Directory */}
-      {activeTab === 'users' && (
-        <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 sm:p-6 space-y-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Registered Accounts Directory</h2>
-              <p className="text-xs text-slate-500">
-                Manage roles and account availability. Deactivated accounts cannot sign in via Google.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
-                <button
-                  onClick={() => setStatusFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
-                    statusFilter === 'all'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  All ({users.length})
-                </button>
-                <button
-                  onClick={() => setStatusFilter('active')}
-                  className={`px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer ${
-                    statusFilter === 'active'
-                      ? 'bg-emerald-50 text-emerald-800 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span>Active ({activeCount})</span>
-                </button>
-                <button
-                  onClick={() => setStatusFilter('deactivated')}
-                  className={`px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer ${
-                    statusFilter === 'deactivated'
-                      ? 'bg-rose-50 text-rose-800 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                  <span>Deactivated ({deactivatedCount})</span>
-                </button>
-              </div>
-
-              <div className="relative w-full sm:w-56">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search user or email..."
-                  value={searchUser}
-                  onChange={(e) => setSearchUser(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
-                />
-              </div>
-
+        <nav className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'USERS' as Tab, label: 'Users & Role Flags', icon: Users },
+            { id: 'CONSENTS' as Tab, label: 'Consent Registry', icon: ShieldCheck },
+            { id: 'CLASSES_CSV' as Tab, label: 'Classes & CSV Import', icon: FileSpreadsheet },
+            { id: 'SETTINGS' as Tab, label: 'Settings & Thresholds', icon: Sliders },
+            { id: 'LIBRARIES' as Tab, label: 'Verse & Quote Library', icon: BookOpen },
+            { id: 'RETENTION' as Tab, label: 'Retention Disposal', icon: Database },
+            { id: 'AUDIT' as Tab, label: 'Security Audit', icon: Shield },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
               <button
-                onClick={() => setShowEnrollModal(true)}
-                className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                  tab === item.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
               >
-                <Plus className="w-4 h-4" />
-                <span>Enroll User</span>
+                <Icon className="w-3.5 h-3.5" />
+                {item.label}
               </button>
-            </div>
-          </div>
+            );
+          })}
+        </nav>
+      </div>
 
-          <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
-            <table className="w-full text-xs text-left border-collapse min-w-[700px]">
-              <thead>
-                <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                  <th className="p-3">User</th>
-                  <th className="p-3">Email</th>
-                  <th className="p-3">Assigned Role (RBAC)</th>
-                  <th className="p-3">Account Status</th>
-                  <th className="p-3 text-right">Actions</th>
+      {/* USERS & OPTION A FLAGS */}
+      {tab === 'USERS' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onSubmit={handleCreateUser} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 h-fit shadow-xs">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+              <Plus className="w-4 h-4 text-indigo-600" />
+              Provision Institutional Account
+            </h2>
+            <input type="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Google Email Address *" className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200" />
+            <div className="grid grid-cols-2 gap-2">
+              <input type="text" required value={newFirst} onChange={(e) => setNewFirst(e.target.value)} placeholder="First Name *" className="text-xs px-3 py-2 rounded-lg border border-slate-200" />
+              <input type="text" required value={newLast} onChange={(e) => setNewLast(e.target.value)} placeholder="Last Name *" className="text-xs px-3 py-2 rounded-lg border border-slate-200" />
+            </div>
+            <select value={newRole} onChange={(e) => setNewRole(e.target.value as Role)} className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white">
+              <option value="TEACHER">TEACHER (Class Adviser / Faculty)</option>
+              <option value="COUNSELOR">COUNSELOR (Guidance Counselor)</option>
+              <option value="PRINCIPAL">PRINCIPAL (Aggregate Oversight)</option>
+              <option value="ADMIN">ADMIN (System Registrar)</option>
+              <option value="STUDENT">STUDENT</option>
+            </select>
+
+            {newRole === 'COUNSELOR' && (
+              <div className="grid grid-cols-2 gap-2 bg-indigo-50 p-2.5 rounded-lg text-xs">
+                <div>
+                  <label className="block font-semibold text-indigo-900 mb-1">Grade Start</label>
+                  <input type="number" min={7} max={12} value={newGStart} onChange={(e) => setNewGStart(e.target.value)} className="w-full px-2 py-1 rounded border border-indigo-200 bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-indigo-900 mb-1">Grade End</label>
+                  <input type="number" min={7} max={12} value={newGEnd} onChange={(e) => setNewGEnd(e.target.value)} className="w-full px-2 py-1 rounded border border-indigo-200 bg-white" />
+                </div>
+              </div>
+            )}
+
+            {newRole === 'TEACHER' && (
+              <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-lg space-y-2 text-xs">
+                <label className="flex items-center justify-between gap-2 font-semibold text-emerald-900 cursor-pointer">
+                  <span className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={newGLC} onChange={(e) => setNewGLC(e.target.checked)} />
+                    Grade Level Coordinator (is_glc)
+                  </span>
+                  {newGLC && <input type="number" min={7} max={12} value={newGLCGrade} onChange={(e) => setNewGLCGrade(e.target.value)} className="w-16 px-2 py-0.5 rounded border border-emerald-300 bg-white" />}
+                </label>
+                <label className="flex items-center justify-between gap-2 font-semibold text-emerald-900 cursor-pointer">
+                  <span className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={newSWC} onChange={(e) => setNewSWC(e.target.checked)} />
+                    SWC Member (is_swc_member)
+                  </span>
+                  {newSWC && <input type="number" min={7} max={12} value={newSWCGrade} onChange={(e) => setNewSWCGrade(e.target.value)} className="w-16 px-2 py-0.5 rounded border border-emerald-300 bg-white" />}
+                </label>
+              </div>
+            )}
+
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer">
+              Provision Account
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs overflow-x-auto">
+            <h2 className="text-sm font-bold text-slate-900 mb-3">Registered Directory ({users.length})</h2>
+            <table className="w-full text-xs">
+              <thead className="text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-2 text-left">User</th>
+                  <th className="py-2 text-left">Role / Scope</th>
+                  <th className="py-2 text-left">Teacher Escalation Flags</th>
+                  <th className="py-2 text-left">Status / MFA</th>
+                  <th className="py-2 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="p-6 text-center text-slate-400">
-                      No accounts found matching your filter or search query.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredUsers.map((u) => {
-                    const isActive = u.is_active !== false;
-                    const isSelf = currentUser && currentUser.id === u.id;
-                    const isSuperAdminAccount = u.email?.toLowerCase() === 'gersanibalerwin@gmail.com';
-
-                    return (
-                      <tr key={u.id} className={`hover:bg-slate-50/70 transition ${!isActive ? 'bg-slate-50/40 text-slate-400' : ''}`}>
-                        <td className="p-3 font-semibold text-slate-800 flex items-center gap-2">
-                          <img
-                            src={u.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${u.first_name}`}
-                            alt=""
-                            className={`w-7 h-7 rounded-full bg-slate-100 shrink-0 ${!isActive ? 'grayscale opacity-70' : ''}`}
-                          />
-                          <span className={!isActive ? 'text-slate-500 line-through' : ''}>
-                            {u.first_name} {u.last_name}
-                          </span>
-                          {isSuperAdminAccount && (
-                            <span className="text-[10px] font-bold bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded">
-                              Super Admin
-                            </span>
+                {users.map((u) => {
+                  const isSuper = u.email.toLowerCase() === superAdminEmail.toLowerCase();
+                  return (
+                    <tr key={u.id}>
+                      <td className="py-2">
+                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                          {u.first_name} {u.last_name}
+                          {isSuper && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px]">SUPER_ADMIN</span>
                           )}
-                          {isSelf && !isSuperAdminAccount && (
-                            <span className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">
-                              You
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3 text-slate-600 font-mono text-[11px]">{u.email}</td>
-                        <td className="p-3">
-                          <select
-                            value={normalizeRole(u.role)}
-                            disabled={!isActive || isSuperAdminAccount}
-                            onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                            className="bg-white border border-slate-200 text-slate-700 text-xs rounded-lg p-1.5 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50 font-medium"
-                          >
-                            <option value="ADMIN">ADMIN (System Administrator)</option>
-                            <option value="COUNSELOR">COUNSELOR (Guidance Counselor)</option>
-                            <option value="GLC">GLC (Grade Level Coordinator)</option>
-                            <option value="TEACHER">TEACHER (Class Adviser)</option>
-                            <option value="STUDENT">STUDENT (Student Portal)</option>
-                          </select>
-                        </td>
-                        <td className="p-3">
-                          {isActive ? (
-                            <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold text-[11px] bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                              <span>Active</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 text-rose-700 font-semibold text-[11px] bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full">
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                              <span>Deactivated</span>
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* Reset MFA Button */}
+                        </div>
+                        <div className="text-[11px] text-slate-500">{u.email}</div>
+                      </td>
+                      <td className="py-2">
+                        <span className="font-bold text-slate-800">{u.role}</span>
+                        {u.role === 'COUNSELOR' && u.assigned_grade_start && (
+                          <div className="text-[10px] text-indigo-700">Grades {u.assigned_grade_start}–{u.assigned_grade_end}</div>
+                        )}
+                      </td>
+                      <td className="py-2">
+                        {u.role === 'TEACHER' ? (
+                          <div className="flex gap-1">
                             <button
                               type="button"
-                              disabled={resettingMfaUserId === u.id || !isActive}
-                              onClick={() => handleResetMFA(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition disabled:opacity-40 cursor-pointer"
-                              title="Reset TOTP MFA - User will rescan QR on next sign-in"
+                              onClick={() => void handleToggleTeacherFlag(u, 'GLC')}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                u.is_glc ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-500 border-slate-200'
+                              }`}
                             >
-                              <KeyRound className="w-3.5 h-3.5 text-slate-500" />
-                              <span>{resettingMfaUserId === u.id ? 'Resetting...' : 'Reset MFA'}</span>
+                              GLC {u.is_glc ? `G${u.glc_grade_level || ''}` : 'Off'}
                             </button>
-
-                            {/* Deactivate / Reactivate Button */}
-                            {isActive ? (
-                              <button
-                                disabled={isSelf || isSuperAdminAccount}
-                                onClick={() => setPendingStatusUser(u)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition disabled:opacity-40 cursor-pointer"
-                                title={isSelf || isSuperAdminAccount ? 'Super Admin cannot be deactivated' : 'Deactivate this user account'}
-                              >
-                                <UserX className="w-3.5 h-3.5" />
-                                <span>Deactivate</span>
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => setPendingStatusUser(u)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition cursor-pointer"
-                                title="Reactivate this user account"
-                              >
-                                <UserCheck className="w-3.5 h-3.5" />
-                                <span>Activate</span>
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleTeacherFlag(u, 'SWC')}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                u.is_swc_member ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              SWC {u.is_swc_member ? `G${u.swc_grade_level || ''}` : 'Off'}
+                            </button>
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="py-2">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${u.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {u.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                        {u.totp_enabled && <span className="ml-1 text-[10px] font-semibold text-indigo-700">2FA✓</span>}
+                      </td>
+                      <td className="py-2 text-right space-x-1">
+                        {u.totp_enabled && (
+                          <button type="button" onClick={() => void handleResetMFA(u)} className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer" title="Reset MFA">
+                            <KeyRound className="w-3 h-3 inline" />
+                          </button>
+                        )}
+                        {u.id !== user.id && (
+                          <button type="button" onClick={() => void handleToggleUserStatus(u)} className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer">
+                            {u.is_active ? 'Deactivate' : 'Activate'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* Tab 2: Super Admin System Customization & Settings */}
-      {activeTab === 'settings' && (
-        <form onSubmit={handleSaveSettings} className="space-y-6">
-          
-          {/* Quick System Diagnostics Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-              <div className="text-slate-400 text-xs font-semibold">Registered Accounts</div>
-              <div className="text-2xl font-black text-slate-900 mt-1">{stats?.total_users ?? users.length}</div>
-              <div className="text-[10px] text-emerald-600 font-medium mt-0.5">{stats?.active_users ?? activeCount} currently active</div>
-            </div>
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-              <div className="text-slate-400 text-xs font-semibold">Concern Reports</div>
-              <div className="text-2xl font-black text-indigo-600 mt-1">{stats?.total_incident_reports ?? '12'}</div>
-              <div className="text-[10px] text-slate-500 font-medium mt-0.5">Triaged by counselors</div>
-            </div>
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-              <div className="text-slate-400 text-xs font-semibold">Counseling Cases</div>
-              <div className="text-2xl font-black text-purple-600 mt-1">{stats?.total_counseling_cases ?? '8'}</div>
-              <div className="text-[10px] text-purple-600 font-medium mt-0.5">Confidential care active</div>
-            </div>
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
-              <div className="text-slate-400 text-xs font-semibold">Audit Logs (RA 10173)</div>
-              <div className="text-2xl font-black text-slate-900 mt-1">{stats?.total_audit_logs ?? auditLogs.length}</div>
-              <div className="text-[10px] text-slate-500 font-medium mt-0.5">Immutable event trail</div>
-            </div>
+      {/* RA 10173 PARENTAL CONSENT REGISTRY */}
+      {tab === 'CONSENTS' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">RA 10173 Parental Consent &amp; Student Assent Registry</h2>
+            <p className="text-xs text-slate-500">
+              Setting Parental Consent to <strong>GIVEN</strong> automatically activates newly imported Grade 7–12 student accounts. Setting <strong>WITHDRAWN</strong> suspends access immediately.
+            </p>
           </div>
-
-          {/* Section A: Campus Identity & Branding */}
-          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-2xs space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <School className="w-5 h-5 text-indigo-600" />
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm">School Branding & Campus Identity</h3>
-                <p className="text-[11px] text-slate-500">Customize the institution name, acronym, and system branding displayed across the portal.</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Full Institution Name</label>
-                <input
-                  type="text"
-                  value={settings.school_name || ''}
-                  onChange={(e) => setSettings({ ...settings, school_name: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Institution Acronym / Short Name</label>
-                <input
-                  type="text"
-                  value={settings.school_short_name || ''}
-                  onChange={(e) => setSettings({ ...settings, school_short_name: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">System Application Title</label>
-                <input
-                  type="text"
-                  value={settings.system_title || ''}
-                  onChange={(e) => setSettings({ ...settings, system_title: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">System Tagline</label>
-                <input
-                  type="text"
-                  value={settings.system_tagline || ''}
-                  onChange={(e) => setSettings({ ...settings, system_tagline: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Current Academic Year</label>
-                <input
-                  type="text"
-                  value={settings.academic_year || ''}
-                  onChange={(e) => setSettings({ ...settings, academic_year: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Current Quarter / Term</label>
-                <input
-                  type="text"
-                  value={settings.academic_quarter || ''}
-                  onChange={(e) => setSettings({ ...settings, academic_quarter: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-            </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-2 text-left">Student</th>
+                  <th className="py-2 text-left">Class</th>
+                  <th className="py-2 text-left">Status</th>
+                  <th className="py-2 text-left">Signatory Guardian Name</th>
+                  <th className="py-2 text-left">Relationship</th>
+                  <th className="py-2 text-center">Assent</th>
+                  <th className="py-2 text-right">Save</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {consents.map((sp) => {
+                  const d = consentDrafts[sp.user_id] || { status: 'PENDING', given_by: '', relationship: 'Parent/Guardian' };
+                  return (
+                    <tr key={sp.id}>
+                      <td className="py-2">
+                        <div className="font-bold text-slate-900">{sp.user?.first_name} {sp.user?.last_name}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{sp.student_id_number}</div>
+                      </td>
+                      <td className="py-2">G{sp.class?.grade_level} {sp.class?.section_name}</td>
+                      <td className="py-2">
+                        <select
+                          value={d.status}
+                          onChange={(e) => setConsentDrafts((p) => ({ ...p, [sp.user_id]: { ...d, status: e.target.value } }))}
+                          className="px-2 py-1 rounded border border-slate-200 bg-white font-semibold"
+                        >
+                          <option value="PENDING">PENDING</option>
+                          <option value="GIVEN">GIVEN</option>
+                          <option value="WITHDRAWN">WITHDRAWN</option>
+                        </select>
+                      </td>
+                      <td className="py-2">
+                        <input
+                          type="text"
+                          value={d.given_by}
+                          onChange={(e) => setConsentDrafts((p) => ({ ...p, [sp.user_id]: { ...d, given_by: e.target.value } }))}
+                          placeholder="Parent/Guardian Name"
+                          className="px-2 py-1 rounded border border-slate-200 w-44"
+                        />
+                      </td>
+                      <td className="py-2">
+                        <input
+                          type="text"
+                          value={d.relationship}
+                          onChange={(e) => setConsentDrafts((p) => ({ ...p, [sp.user_id]: { ...d, relationship: e.target.value } }))}
+                          className="px-2 py-1 rounded border border-slate-200 w-32"
+                        />
+                      </td>
+                      <td className="py-2 text-center font-semibold">
+                        {sp.user?.consent_record?.student_assent ? '✓' : 'Pending'}
+                      </td>
+                      <td className="py-2 text-right">
+                        <button type="button" onClick={() => void handleSaveConsent(sp.user_id)} className="px-3 py-1 rounded bg-slate-900 text-white font-semibold cursor-pointer">
+                          Save
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+        </div>
+      )}
 
-          {/* Section B: Emergency Contacts & Hotlines */}
-          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-2xs space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <PhoneCall className="w-5 h-5 text-rose-600" />
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm">Emergency Hotlines & Campus Safety Dispatch</h3>
-                <p className="text-[11px] text-slate-500">Configure authoritative emergency contacts shown on the public report sidebar and crisis links.</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Campus Security Detachment Contact</label>
-                <input
-                  type="text"
-                  value={settings.emergency_campus_security || ''}
-                  onChange={(e) => setSettings({ ...settings, emergency_campus_security: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">National Emergency Number</label>
-                <input
-                  type="text"
-                  value={settings.emergency_national || ''}
-                  onChange={(e) => setSettings({ ...settings, emergency_national: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">NCMH Mental Health Crisis Hotline</label>
-                <input
-                  type="text"
-                  value={settings.emergency_crisis_hotline || ''}
-                  onChange={(e) => setSettings({ ...settings, emergency_crisis_hotline: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Guidance Office Location</label>
-                <input
-                  type="text"
-                  value={settings.guidance_office_location || ''}
-                  onChange={(e) => setSettings({ ...settings, guidance_office_location: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Section C: Safety & Early Warning Thresholds */}
-          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-2xs space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <ShieldAlert className="w-5 h-5 text-amber-600" />
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm">Behavioral & Early Warning Thresholds</h3>
-                <p className="text-[11px] text-slate-500">Configure sensitivity rules for attendance alerts and public submissions.</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Unexcused Absences Alert Trigger (Days)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="10"
-                  value={settings.alert_absence_threshold || '3'}
-                  onChange={(e) => setSettings({ ...settings, alert_absence_threshold: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
-                <span className="text-[10px] text-slate-400 mt-1 block">Students reaching this threshold will be flagged on the GLC / Counselor triage matrix.</span>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Public Incident Reporting Availability
-                </label>
-                <select
-                  value={settings.allow_public_submissions || 'true'}
-                  onChange={(e) => setSettings({ ...settings, allow_public_submissions: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                >
-                  <option value="true">Enabled (Accept Anonymous Student & Community Submissions)</option>
-                  <option value="false">Disabled (School Hours Maintenance Mode)</option>
+      {/* CLASSES & YEARLY CSV IMPORT */}
+      {tab === 'CLASSES_CSV' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+              <h2 className="text-sm font-bold text-slate-900">Sections &amp; Advisory Assignments</h2>
+              <form onSubmit={handleCreateClass} className="space-y-2.5 border-b border-slate-100 pb-4">
+                <div className="grid grid-cols-2 gap-2">
+                  <select value={newClassGrade} onChange={(e) => setNewClassGrade(Number(e.target.value))} className="text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white">
+                    {[7, 8, 9, 10, 11, 12].map((g) => (
+                      <option key={g} value={g}>Grade {g}</option>
+                    ))}
+                  </select>
+                  <input type="text" required value={newClassSec} onChange={(e) => setNewClassSec(e.target.value)} placeholder="Section Name" className="text-xs px-2.5 py-2 rounded-lg border border-slate-200" />
+                </div>
+                <select value={newClassAdviserId} onChange={(e) => setNewClassAdviserId(e.target.value)} className="w-full text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white">
+                  <option value="">Assign Class Adviser (Teacher)...</option>
+                  {users.filter((u) => u.role === 'TEACHER').map((t) => (
+                    <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>
+                  ))}
                 </select>
-                <span className="text-[10px] text-slate-400 mt-1 block">Controls whether the public submission form is open for community incident reports.</span>
+                <button type="submit" className="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer">Add Section</button>
+              </form>
+
+              <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
+                {classes.map((c) => (
+                  <div key={c.id} className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex justify-between">
+                    <span className="font-bold">Grade {c.grade_level} · {c.section_name}</span>
+                    <span className="text-slate-600">{c.adviser ? `${c.adviser.first_name} ${c.adviser.last_name}` : 'Unassigned'}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => void handleGraduateG12()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <GraduationCap className="w-4 h-4" /> Graduate Active Grade 12 Cohort
+                </button>
               </div>
             </div>
-          </div>
 
-          {/* Save & Audit Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              {settingsSaved ? (
-                <span className="inline-flex items-center gap-1.5 text-emerald-600 font-bold">
-                  <Check className="w-4 h-4" />
-                  <span>All configuration changes successfully saved to database!</span>
-                </span>
-              ) : (
-                <span>All modifications will be logged under {currentUser.first_name} {currentUser.last_name} ({currentUser.role}) in the security audit trail.</span>
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Yearly Class List CSV Merge Tool (PMP 6.12)</h2>
+                  <p className="text-xs text-slate-500">
+                    Merges by <code className="font-mono">student_id_number</code>, logs <code className="font-mono">CASE_HANDOFF</code> across grade pairs, and starts new enrollees with PENDING consent.
+                  </p>
+                </div>
+                <label className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold cursor-pointer">
+                  Upload CSV File
+                  <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="hidden" />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold mb-1">Import Scope</label>
+                  <select value={csvScope} onChange={(e) => setCsvScope(e.target.value as 'WHOLE_SCHOOL' | 'SPECIFIC_GRADE')} className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white">
+                    <option value="WHOLE_SCHOOL">Whole School (Grades 7–12)</option>
+                    <option value="SPECIFIC_GRADE">Single Grade Level Only</option>
+                  </select>
+                </div>
+                {csvScope === 'SPECIFIC_GRADE' && (
+                  <div>
+                    <label className="block font-semibold mb-1">Target Grade Level</label>
+                    <select value={csvTargetGrade} onChange={(e) => setCsvTargetGrade(Number(e.target.value))} className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white">
+                      {[7, 8, 9, 10, 11, 12].map((g) => (
+                        <option key={g} value={g}>Grade {g}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <label className="block font-semibold mb-1">Target School Year</label>
+                  <input type="text" value={csvYear} onChange={(e) => setCsvYear(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+                </div>
+              </div>
+
+              <textarea
+                rows={6}
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                className="w-full font-mono text-xs px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+              />
+
+              <div className="flex gap-2">
+                <button type="button" onClick={() => void handlePreviewCSV()} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer">
+                  Preview CSV Merge Diff
+                </button>
+                {csvPreview && csvPreview.errors.length === 0 && (
+                  <button type="button" onClick={() => void handleCommitCSV()} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
+                    Confirm &amp; Commit Import
+                  </button>
+                )}
+              </div>
+
+              {csvPreview && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs">
+                  {csvPreview.errors.length > 0 && (
+                    <div className="bg-rose-50 border border-rose-200 text-rose-800 p-2.5 rounded">
+                      {csvPreview.errors.map((e, i) => <div key={i}>{e}</div>)}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="bg-white p-2.5 rounded border">New (Pending Consent): <strong>{csvPreview.new_students?.length || 0}</strong></div>
+                    <div className="bg-white p-2.5 rounded border">Promoted / Updated: <strong>{csvPreview.promoted_or_updated?.length || 0}</strong></div>
+                    <div className="bg-white p-2.5 rounded border">Unchanged: <strong>{csvPreview.unchanged?.length || 0}</strong></div>
+                    <div className="bg-white p-2.5 rounded border">Missing in Scope: <strong>{csvPreview.missing_from_csv?.length || 0}</strong></div>
+                  </div>
+                  {(csvPreview.missing_from_csv || []).length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="font-bold text-slate-800">Select Missing Students in Scope to Archive (Transferred):</div>
+                      {csvPreview.missing_from_csv.map((m) => (
+                        <label key={m.student_id} className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded border cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={archiveIds.includes(m.student_id)}
+                            onChange={(e) =>
+                              setArchiveIds((p) => (e.target.checked ? [...p, m.student_id] : p.filter((x) => x !== m.student_id)))
+                            }
+                          />
+                          <span>{m.name} ({m.student_id_number} · G{m.grade_level} {m.section_name})</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
 
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={handleExportAuditLogs}
-                className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Audit CSV</span>
-              </button>
-
-              <button
-                type="submit"
-                disabled={isSavingSettings}
-                className="w-full sm:w-auto px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {isSavingSettings ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Saving Changes...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Save System Configuration</span>
-                  </>
-                )}
-              </button>
+      {/* SETTINGS & RISK RULES */}
+      {tab === 'SETTINGS' && (
+        <form onSubmit={handleSaveSettings} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Settings className="w-4 h-4 text-indigo-600" />
+                Live Campus Branding, Risk Thresholds, Feature Flags &amp; Retention Rules
+              </h2>
+              <p className="text-xs text-slate-500">All updates apply dynamically across portals immediately upon saving.</p>
             </div>
+            <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+              Save All Settings
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {settingsRows.map((s) => (
+              <div key={s.key} className="rounded-xl border border-slate-200 p-3 space-y-1 bg-slate-50/50">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-800 font-mono">{s.key}</label>
+                  <span className="text-[10px] font-semibold uppercase text-slate-400">{s.category}</span>
+                </div>
+                <input
+                  type="text"
+                  value={settingsEdits[s.key] ?? ''}
+                  onChange={(e) => setSettingsEdits((p) => ({ ...p, [s.key]: e.target.value }))}
+                  className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </div>
+            ))}
           </div>
         </form>
       )}
 
-      {/* Tab 3: Audit Trail */}
-      {activeTab === 'audit' && (
-        <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 sm:p-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed flex-1">
-              🛡️ <strong>Compliance Notice (Republic Act 10173 - Data Privacy Act):</strong> Every privileged administrative action, role update, account deactivation, or configuration change is recorded with immutable timestamps and IP tracking.
+      {/* CURATED LIBRARIES */}
+      {tab === 'LIBRARIES' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+            <h2 className="text-sm font-bold text-slate-900">Bible Verse Library ({verses.length} Items)</h2>
+            <form onSubmit={handleAddVerse} className="space-y-2 border-b border-slate-100 pb-4 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <select value={vCat} onChange={(e) => setVCat(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 bg-white">
+                  {['ANXIETY', 'SADNESS', 'ANGER', 'LONELINESS', 'HOPELESSNESS', 'GENERAL'].map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <input type="text" required value={vRef} onChange={(e) => setVRef(e.target.value)} placeholder="Reference (e.g., Psalm 46:1)" className="px-2.5 py-1.5 rounded border border-slate-200" />
+              </div>
+              <textarea required rows={2} value={vText} onChange={(e) => setVText(e.target.value)} placeholder="Public-domain WEB Scripture text..." className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+              <button type="submit" className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold cursor-pointer">Add Verse</button>
+            </form>
+            <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
+              {verses.map((v) => (
+                <div key={v.id} className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 flex justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-indigo-700 mr-1.5">[{v.emotion_category}]</span>
+                    <strong>{v.reference}:</strong> {v.verse_text}
+                  </div>
+                  <button type="button" onClick={() => void api.admin.deleteVerse(v.id).then(() => loadTab('LIBRARIES'))} className="text-slate-400 hover:text-rose-600 shrink-0 cursor-pointer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
-            <button
-              onClick={handleExportAuditLogs}
-              className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download CSV</span>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+            <h2 className="text-sm font-bold text-slate-900">Word of the Day Quote Library ({quotes.length} Items)</h2>
+            <form onSubmit={handleAddQuote} className="space-y-2 border-b border-slate-100 pb-4 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <select value={qCat} onChange={(e) => setQCat(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 bg-white">
+                  {['ANXIETY', 'SADNESS', 'ANGER', 'LONELINESS', 'HOPELESSNESS', 'GENERAL'].map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <input type="text" required value={qAttr} onChange={(e) => setQAttr(e.target.value)} placeholder="Attribution" className="px-2.5 py-1.5 rounded border border-slate-200" />
+              </div>
+              <textarea required rows={2} value={qText} onChange={(e) => setQText(e.target.value)} placeholder="Attributed inspiring quote..." className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+              <button type="submit" className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold cursor-pointer">Add Quote</button>
+            </form>
+            <div className="space-y-2 max-h-96 overflow-y-auto text-xs">
+              {quotes.map((q) => (
+                <div key={q.id} className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 flex justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-emerald-700 mr-1.5">[{q.emotion_category}]</span>
+                    &ldquo;{q.quote_text}&rdquo; — <strong>{q.attribution}</strong>
+                  </div>
+                  <button type="button" onClick={() => void api.admin.deleteQuote(q.id).then(() => loadTab('LIBRARIES'))} className="text-slate-400 hover:text-rose-600 shrink-0 cursor-pointer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RETENTION & DISPOSAL */}
+      {tab === 'RETENTION' && retPreview && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Data Retention &amp; Disposal Console (RA 10173 / PMP 6.13)</h2>
+              <p className="text-xs text-slate-500">
+                Deletes expired ephemeral wellness logs &amp; scrubs narrative text PII from expired closed concerns. Open Counseling Cases remain strictly protected.
+              </p>
+            </div>
+            <button type="button" onClick={() => void loadTab('RETENTION')} className="p-2 rounded-lg border border-slate-200 cursor-pointer">
+              <RefreshCw className="w-4 h-4 text-slate-500" />
             </button>
           </div>
 
-          <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
-            <table className="w-full text-xs text-left border-collapse min-w-[750px]">
-              <thead>
-                <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                  <th className="p-3">Timestamp</th>
-                  <th className="p-3">Actor Email</th>
-                  <th className="p-3">Role</th>
-                  <th className="p-3">Action Type</th>
-                  <th className="p-3">Target Resource</th>
-                  <th className="p-3">IP Address</th>
-                  <th className="p-3">Metadata Notes</th>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+              <div className="text-slate-500 font-semibold">Expired Absences</div>
+              <div className="text-xl font-bold tabular-nums mt-1">{retPreview.eligible_counts.absences}</div>
+              <div className="text-[10px] text-slate-400">&lt; {retPreview.cutoffs.mood_absence}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+              <div className="text-slate-500 font-semibold">Expired Moods</div>
+              <div className="text-xl font-bold tabular-nums mt-1">{retPreview.eligible_counts.moods}</div>
+              <div className="text-[10px] text-slate-400">&lt; {retPreview.cutoffs.mood_absence}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+              <div className="text-slate-500 font-semibold">Expired Vents</div>
+              <div className="text-xl font-bold tabular-nums mt-1">{retPreview.eligible_counts.vents}</div>
+              <div className="text-[10px] text-slate-400">&lt; {retPreview.cutoffs.vent_kudos}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+              <div className="text-slate-500 font-semibold">Expired Concerns</div>
+              <div className="text-xl font-bold tabular-nums mt-1">{retPreview.eligible_counts.closed_concerns}</div>
+              <div className="text-[10px] text-slate-400">&lt; {retPreview.cutoffs.concerns}</div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 p-3.5 bg-emerald-50 text-emerald-900">
+              <div className="font-bold">Protected Open Cases</div>
+              <div className="text-xl font-bold tabular-nums mt-1">{retPreview.eligible_counts.open_cases_protected}</div>
+              <div className="text-[10px]">Excluded from purge</div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleExecuteRetention()}
+            className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+          >
+            Execute Scheduled Retention Disposal (Confirmed)
+          </button>
+        </div>
+      )}
+
+      {/* SECURITY AUDIT LOG */}
+      {tab === 'AUDIT' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900">Technical Security &amp; Provisioning Audit Trail</h2>
+          <div className="overflow-x-auto max-h-[520px]">
+            <table className="w-full text-xs">
+              <thead className="text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-2 text-left">Timestamp</th>
+                  <th className="py-2 text-left">Actor</th>
+                  <th className="py-2 text-left">Role</th>
+                  <th className="py-2 text-left">Action</th>
+                  <th className="py-2 text-left">Target</th>
+                  <th className="py-2 text-left">Metadata</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {auditLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/70 transition">
-                    <td className="p-3 text-slate-400 font-mono text-[11px] whitespace-nowrap">
-                      {new Date(log.created_at).toLocaleString()}
-                    </td>
-                    <td className="p-3 font-semibold text-slate-800">{log.actor_email}</td>
-                    <td className="p-3 font-bold text-slate-600 text-[10px]">{log.actor_role}</td>
-                    <td className="p-3 font-mono font-semibold text-indigo-700 text-[11px] whitespace-nowrap">
-                      {log.action_type}
-                    </td>
-                    <td className="p-3 text-slate-600">{log.target_resource}</td>
-                    <td className="p-3 font-mono text-slate-400 text-[11px] whitespace-nowrap">{log.ip_address}</td>
-                    <td className="p-3 text-slate-500 text-[11px] max-w-xs truncate" title={log.metadata}>{log.metadata || '—'}</td>
+                {auditLogs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="py-2 font-mono text-[11px] text-slate-500">{new Date(l.created_at).toLocaleString()}</td>
+                    <td className="py-2 font-medium text-slate-800">{l.actor_email}</td>
+                    <td className="py-2 font-bold">{l.actor_role}</td>
+                    <td className="py-2 font-bold text-indigo-700">{l.action_type}</td>
+                    <td className="py-2">{l.target_resource}</td>
+                    <td className="py-2 font-mono text-[11px] text-slate-500">{l.metadata}</td>
                   </tr>
                 ))}
               </tbody>
@@ -799,182 +925,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onShowToa
           </div>
         </div>
       )}
-
-      {/* Confirmation Modal for Account Status Toggle */}
-      {pendingStatusUser && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5 animate-in fade-in duration-200">
-            <div className="flex items-start gap-3">
-              <div className={`p-2.5 rounded-xl shrink-0 ${pendingStatusUser.is_active !== false ? 'bg-rose-100 text-rose-600' : 'bg-emerald-100 text-emerald-600'}`}>
-                {pendingStatusUser.is_active !== false ? (
-                  <AlertTriangle className="w-5 h-5" />
-                ) : (
-                  <CheckCircle2 className="w-5 h-5" />
-                )}
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-bold text-slate-900 text-base">
-                  {pendingStatusUser.is_active !== false ? 'Deactivate User Account?' : 'Reactivate User Account?'}
-                </h3>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {pendingStatusUser.is_active !== false ? (
-                    <>
-                      Are you sure you want to disable access for <strong>{pendingStatusUser.first_name} {pendingStatusUser.last_name}</strong> ({pendingStatusUser.email})?
-                      This user will be immediately blocked from signing in or accessing school records.
-                    </>
-                  ) : (
-                    <>
-                      Reactivate login access for <strong>{pendingStatusUser.first_name} {pendingStatusUser.last_name}</strong> ({pendingStatusUser.email})?
-                      They will be able to sign in and resume standard role permissions.
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1 font-mono">
-              <div><strong>User:</strong> {pendingStatusUser.first_name} {pendingStatusUser.last_name}</div>
-              <div><strong>Email:</strong> {pendingStatusUser.email}</div>
-              <div><strong>Role:</strong> {pendingStatusUser.role}</div>
-              <div><strong>Target Status:</strong> {pendingStatusUser.is_active !== false ? '❌ DEACTIVATED / INACTIVE' : '✅ ACTIVE'}</div>
-            </div>
-
-            <div className="flex justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                disabled={isUpdatingStatus}
-                onClick={() => setPendingStatusUser(null)}
-                className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold rounded-xl transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isUpdatingStatus}
-                onClick={handleConfirmStatusToggle}
-                className={`px-4 py-2 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer ${
-                  pendingStatusUser.is_active !== false
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}
-              >
-                {isUpdatingStatus ? (
-                  <span>Updating...</span>
-                ) : pendingStatusUser.is_active !== false ? (
-                  <>
-                    <UserX className="w-3.5 h-3.5" />
-                    <span>Confirm Deactivation</span>
-                  </>
-                ) : (
-                  <>
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>Confirm Reactivation</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Enroll User */}
-      {showEnrollModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5 animate-in fade-in duration-200">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-rose-600" />
-                  <span>Enroll New User</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Provision an institutional user account with assigned role permissions.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowEnrollModal(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleEnrollUser} className="space-y-4 text-xs">
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
-                  Google Workspace / Institutional Email *
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="e.g. user@upis.edu.ph"
-                  value={enrollEmail}
-                  onChange={(e) => setEnrollEmail(e.target.value)}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Maria"
-                    value={enrollFirstName}
-                    onChange={(e) => setEnrollFirstName(e.target.value)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Santos"
-                    value={enrollLastName}
-                    onChange={(e) => setEnrollLastName(e.target.value)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Initial Role *</label>
-                <select
-                  value={enrollRole}
-                  onChange={(e) => setEnrollRole(e.target.value as Role)}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-rose-500 focus:outline-hidden text-xs"
-                >
-                  <option value="STUDENT">STUDENT (Student Wellness & Kudos)</option>
-                  <option value="TEACHER">TEACHER (Class Adviser Attendance & Observations)</option>
-                  <option value="COUNSELOR">COUNSELOR (Full Confidential Incidents & Case Management)</option>
-                  <option value="GLC">GLC (Grade Level Coordinator Early Warning Matrix)</option>
-                  <option value="ADMIN">ADMIN (System Administrator)</option>
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowEnrollModal(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold rounded-xl transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isEnrolling}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  {isEnrolling ? 'Enrolling...' : 'Enroll Account'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
-};
+}

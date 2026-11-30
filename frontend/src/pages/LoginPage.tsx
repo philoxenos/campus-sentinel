@@ -1,509 +1,276 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  ShieldCheck, 
-  AlertTriangle, 
-  KeyRound, 
-  Copy, 
-  Check, 
-  ArrowLeft, 
-  ArrowRight, 
-  Smartphone, 
-  RefreshCw,
-  Mail,
-  ChevronDown,
-  ChevronUp
-} from 'lucide-react';
-import { CampusLogo } from '../components/CampusLogo';
-import { api, setAuthToken } from '../services/api';
+import React, { useState } from 'react';
+import { AlertCircle, KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import type { User } from '../types';
+import { api, setAuthToken } from '../services/api';
+import { CampusLogo } from '../components/CampusLogo';
+import { useSettings } from '../contexts/SettingsContext';
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (resp: { access_token?: string; error?: string }) => void;
+          }) => { requestAccessToken: (opts?: { prompt?: string }) => void };
+        };
+      };
+    };
+  }
+}
 
 interface LoginPageProps {
   onLoginSuccess: (user: User) => void;
   onNavigatePublic: () => void;
-  onShowToast: (message: string, type: 'error' | 'success' | 'warning', title?: string) => void;
+  onError: (msg: string) => void;
 }
 
-interface MFAState {
-  mfa_ticket: string;
-  enrolled: boolean;
-  secret?: string;
-  otpauth_url?: string;
-  qr_code?: string;
-  email: string;
-}
+const DEMO_ACCOUNTS = [
+  { label: 'System Admin', email: 'admin@sentinel.edu' },
+  { label: 'School Principal', email: 'principal@sentinel.edu' },
+  { label: 'Guidance Counselor (G7–8)', email: 'counselor.lim@sentinel.edu' },
+  { label: 'Guidance Counselor (G9–10)', email: 'counselor.santos@sentinel.edu' },
+  { label: 'Teacher + GLC (Grade 9)', email: 'glc.reyes@sentinel.edu' },
+  { label: 'Teacher + SWC (Grade 9)', email: 'adviser.cruz@sentinel.edu' },
+  { label: 'Student (Juan G9)', email: 'student.juan@sentinel.edu' },
+];
 
-export const LoginPage: React.FC<LoginPageProps> = ({
-  onLoginSuccess,
-  onNavigatePublic,
-  onShowToast,
-}) => {
-  // Default to user's Google Client ID
-  const [googleClientId, setGoogleClientId] = useState<string>(
-    '305950339570472-k6nqn1tpmtg8pui52bfaun3rpm4ufts.apps.googleusercontent.com'
-  );
-  const [loadingGoogle, setLoadingGoogle] = useState(false);
-  const [mfaState, setMfaState] = useState<MFAState | null>(null);
-  const [totpCode, setTotpCode] = useState('');
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [copiedSecret, setCopiedSecret] = useState(false);
+export function LoginPage({ onLoginSuccess, onNavigatePublic, onError }: LoginPageProps) {
+  const { settings, authConfig } = useSettings();
+  const [loading, setLoading] = useState(false);
 
-  // Fallback direct sign-in collapsible (for offline/demo tests)
-  const [showDirectFallback, setShowDirectFallback] = useState(false);
-  const [fallbackEmail, setFallbackEmail] = useState('');
-
-  // 1. Fetch OAuth config & check for return from Google OAuth redirect
-  useEffect(() => {
-    api.getAuthConfig()
-      .then((cfg) => {
-        if (cfg.google_client_id) {
-          setGoogleClientId(cfg.google_client_id);
-        }
-      })
-      .catch(() => {});
-
-    // Check if returning from Google OAuth redirect (response_type=token)
-    const hash = window.location.hash;
-    if (hash && hash.includes('access_token=')) {
-      const params = new URLSearchParams(hash.replace('#', '?'));
-      const accessToken = params.get('access_token');
-      if (accessToken) {
-        window.history.replaceState(null, '', window.location.pathname);
-        setLoadingGoogle(true);
-        fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        })
-          .then((res) => res.json())
-          .then((profile) => {
-            if (profile.email) {
-              handleGoogleAuthPayload({
-                email: profile.email,
-                first_name: profile.given_name || profile.name || 'User',
-                last_name: profile.family_name || '',
-                avatar_url: profile.picture,
-                google_id: profile.sub,
-              });
-            }
-          })
-          .catch((err) => {
-            onShowToast('Google authentication failed: ' + err.message, 'error');
-            setLoadingGoogle(false);
-          });
-      }
-    }
-  }, []);
-
-  // 2. Direct Google OAuth Trigger: opens Google account picker popup or redirect
-  const triggerGoogleSignIn = () => {
-    setLoadingGoogle(true);
-    const google = (window as any).google;
-
-    // A. Use Google Identity Services Token Client if available (opens official Google account popup)
-    if (google?.accounts?.oauth2) {
-      try {
-        const client = google.accounts.oauth2.initTokenClient({
-          client_id: googleClientId,
-          scope: 'openid email profile',
-          prompt: 'select_account',
-          callback: async (tokenResponse: any) => {
-            if (tokenResponse?.access_token) {
-              try {
-                const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                  headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
-                });
-                const profile = await userInfoRes.json();
-                await handleGoogleAuthPayload({
-                  email: profile.email,
-                  first_name: profile.given_name || profile.name || 'User',
-                  last_name: profile.family_name || '',
-                  avatar_url: profile.picture,
-                  google_id: profile.sub,
-                });
-              } catch (err: any) {
-                onShowToast(err.message || 'Failed to retrieve Google profile', 'error');
-                setLoadingGoogle(false);
-              }
-            } else {
-              setLoadingGoogle(false);
-            }
-          },
-          error_callback: () => {
-            // If popup is blocked or fails, redirect directly to Google OAuth
-            redirectToGoogleOAuth();
-          },
-        });
-        client.requestAccessToken();
-        return;
-      } catch (e) {
-        console.warn('GIS Token client error, falling back to direct redirect:', e);
-      }
-    }
-
-    // B. Direct browser redirect to Google OAuth2 accounts sign-in
-    redirectToGoogleOAuth();
-  };
-
-  const redirectToGoogleOAuth = () => {
-    const redirectUri = window.location.origin + window.location.pathname;
-    const target =
-      `https://accounts.google.com/o/oauth2/v2/auth?` +
-      `client_id=${encodeURIComponent(googleClientId)}&` +
-      `redirect_uri=${encodeURIComponent(redirectUri)}&` +
-      `response_type=token&` +
-      `scope=openid%20email%20profile&` +
-      `prompt=select_account`;
-    window.location.href = target;
-  };
-
-  // 4. Authenticate payload with backend & initiate TOTP MFA
-  const handleGoogleAuthPayload = async (payload: {
+  const [mfaState, setMfaState] = useState<{
+    mode: 'NONE' | 'MFA_SETUP_REQUIRED' | 'MFA_REQUIRED';
+    ticket: string;
     email: string;
-    first_name?: string;
-    last_name?: string;
-    avatar_url?: string;
-    google_id?: string;
-  }) => {
-    setLoadingGoogle(true);
-    try {
-      const res = await api.googleAuth({
-        email: payload.email.trim().toLowerCase(),
-        first_name: payload.first_name || 'User',
-        last_name: payload.last_name || '',
-        avatar_url: payload.avatar_url,
-        google_id: payload.google_id,
-      });
+    secret?: string;
+    qrCode?: string;
+  }>({ mode: 'NONE', ticket: '', email: '' });
+  const [totpCode, setTotpCode] = useState('');
 
-      if (res.mfa_required) {
-        setMfaState({
-          mfa_ticket: res.mfa_ticket,
-          enrolled: res.enrolled,
-          secret: res.secret,
-          otpauth_url: res.otpauth_url,
-          qr_code: res.qr_code,
-          email: res.email,
-        });
-        setTotpCode('');
-        onShowToast(
-          res.enrolled
-            ? 'Enter your 6-digit Google Authenticator code.'
-            : 'Scan the QR code with Google Authenticator to complete enrollment.',
-          'warning',
-          'Two-Factor Authentication'
-        );
+  const submitGooglePayload = async (payload: { id_token?: string; access_token?: string; email?: string }) => {
+    setLoading(true);
+    try {
+      const res = await api.auth.googleLogin(payload);
+      if (res.status === 'OK' && res.token && res.user) {
+        setAuthToken(res.token);
+        onLoginSuccess(res.user);
+        return;
       }
-    } catch (err: any) {
-      onShowToast(
-        err.message || 'This account is not registered in the school directory. Please contact an Administrator.',
-        'error',
-        'Access Denied'
-      );
+      if ((res.status === 'MFA_SETUP_REQUIRED' || res.status === 'MFA_REQUIRED') && res.mfa_ticket) {
+        setMfaState({
+          mode: res.status,
+          ticket: res.mfa_ticket,
+          email: res.email || '',
+          secret: res.secret,
+          qrCode: res.qr_code,
+        });
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
-      setLoadingGoogle(false);
+      setLoading(false);
     }
   };
 
-  // 5. Verify TOTP 6-digit rolling code
-  const handleVerifyMFA = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!mfaState || totpCode.length !== 6) return;
+  const handleGoogleSignIn = () => {
+    const clientId = authConfig.google_client_id;
+    const oauth2 = window.google?.accounts?.oauth2;
 
-    setIsVerifying(true);
+    if (!clientId || !oauth2) {
+      onError(
+        clientId
+          ? 'Google Sign-In library is still loading. Please allow accounts.google.com scripts and retry.'
+          : 'GOOGLE_CLIENT_ID is not configured on the backend server.'
+      );
+      return;
+    }
+
+    const tokenClient = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'openid email profile',
+      callback: (resp) => {
+        if (resp.error || !resp.access_token) {
+          onError(resp.error || 'Google authentication was cancelled.');
+          return;
+        }
+        void submitGooglePayload({ access_token: resp.access_token });
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
+  };
+
+  const handleMFAVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (totpCode.trim().length < 6) {
+      onError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    setLoading(true);
     try {
-      const res = await api.verifyMFA({
-        mfa_ticket: mfaState.mfa_ticket,
-        totp_code: totpCode,
-      });
+      const res = await api.auth.verifyMFA(mfaState.ticket, totpCode.trim());
       setAuthToken(res.token);
       onLoginSuccess(res.user);
-      onShowToast(`Signed in successfully as ${res.user.first_name}!`, 'success', 'Welcome');
-    } catch (err: any) {
-      onShowToast(
-        err.message || 'Invalid 6-digit code. Please check your Google Authenticator app.',
-        'error',
-        'Verification Failed'
-      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Invalid TOTP verification code.');
     } finally {
-      setIsVerifying(false);
+      setLoading(false);
     }
-  };
-
-  const handleCopySecret = () => {
-    if (!mfaState?.secret) return;
-    navigator.clipboard.writeText(mfaState.secret);
-    setCopiedSecret(true);
-    setTimeout(() => setCopiedSecret(false), 2500);
   };
 
   return (
-    <div className="min-h-[85vh] flex flex-col justify-center items-center px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
-      <div className="max-w-md w-full space-y-6 sm:space-y-8 bg-white p-6 sm:p-8 rounded-2xl sm:rounded-3xl shadow-xl border border-slate-200">
-        
-        {/* Branding Header */}
-        <div className="text-center space-y-2">
-          <CampusLogo className="w-16 h-16 mx-auto shadow-xl shadow-indigo-100" />
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">CAMPUS SENTINEL</h1>
-          <p className="text-xs text-slate-500">
-            Academic Behavioral Monitoring & Student Safety System
-          </p>
-          <div className="pt-1">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-[11px] font-semibold tracking-wide">
-              <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-              <span>UPIS Institutional Access • Google SSO + MFA</span>
-            </span>
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-50/40 flex flex-col justify-center items-center p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+        <div className="px-6 py-7 bg-slate-900 text-white text-center space-y-2">
+          <div className="flex justify-center">
+            <CampusLogo size={54} />
           </div>
+          <h1 className="text-xl font-bold tracking-tight">{settings.system_title || 'CAMPUS SENTINEL'}</h1>
+          <p className="text-xs text-slate-300">
+            {settings.school_name || 'Institutional Student Welfare & Early Warning System'}
+          </p>
+          <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-medium text-indigo-200">
+            AY {settings.academic_year || '2026-2027'} · {settings.academic_quarter || 'Quarter 2'}
+          </span>
         </div>
 
-        {/* State 1: Direct Google Sign-In Trigger (when mfaState is null) */}
-        {!mfaState ? (
-          <div className="space-y-4 pt-2">
-            {/* Primary Google Sign-In Button */}
-            <button
-              type="button"
-              disabled={loadingGoogle}
-              onClick={triggerGoogleSignIn}
-              className="w-full flex items-center justify-center gap-3 py-3.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-semibold text-sm shadow-sm transition hover:shadow cursor-pointer disabled:opacity-60"
-            >
-              {loadingGoogle ? (
-                <>
-                  <RefreshCw className="w-5 h-5 text-indigo-600 animate-spin" />
-                  <span>Connecting to Google...</span>
-                </>
-              ) : (
-                <>
-                  <svg className="w-5 h-5" viewBox="0 0 24 24">
-                    <path
-                      fill="#4285F4"
-                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                    />
-                  </svg>
-                  <span>Sign in with Google</span>
-                </>
-              )}
-            </button>
-
-            <p className="text-[11px] text-slate-400 text-center leading-relaxed">
-              Redirects to Google to sign in or select your logged-in Google account.
-            </p>
-
-            {/* Subtle Collapsible Direct Email Fallback (for testing or emergency administrative override) */}
-            <div className="pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowDirectFallback(!showDirectFallback)}
-                className="w-full flex items-center justify-between text-[11px] font-medium text-slate-500 hover:text-slate-700 py-1 cursor-pointer"
-              >
-                <span>Direct Email Sign-in (Manual Entry)</span>
-                {showDirectFallback ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-
-              {showDirectFallback && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (fallbackEmail.trim()) {
-                      handleGoogleAuthPayload({ email: fallbackEmail.trim() });
-                    }
-                  }}
-                  className="mt-2 space-y-2 p-3 bg-slate-50 rounded-xl border border-slate-200"
-                >
-                  <label className="block text-[10px] uppercase font-bold text-slate-500">
-                    Registered Google Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="email"
-                      required
-                      placeholder="gersanibalerwin@gmail.com"
-                      value={fallbackEmail}
-                      onChange={(e) => setFallbackEmail(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={loadingGoogle || !fallbackEmail.trim()}
-                    className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-xs rounded-lg shadow-xs transition cursor-pointer"
-                  >
-                    Proceed with Email
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        ) : (
-          /* State 2: TOTP MFA Flow (Google Authenticator) */
-          <div className="space-y-5 pt-1">
-            {!mfaState.enrolled ? (
-              /* First-Time Setup Card */
-              <div className="space-y-4">
-                <div className="text-center space-y-1">
-                  <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center mx-auto shadow-xs">
-                    <KeyRound className="w-6 h-6" />
-                  </div>
-                  <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                    Set Up Google Authenticator (MFA)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Scan this QR code using the Google Authenticator app on your phone.
-                  </p>
-                  <p className="text-[11px] font-mono text-slate-600 font-semibold bg-slate-100 py-1 px-2.5 rounded-lg inline-block">
-                    {mfaState.email}
-                  </p>
-                </div>
-
-                {/* QR Code - Server-Side Generated (Zero External Calls) */}
-                {(mfaState.qr_code || mfaState.otpauth_url) && (
-                  <div className="flex flex-col items-center justify-center p-3 bg-slate-50 rounded-2xl border border-slate-200">
-                    <div className="bg-white p-3 rounded-xl shadow-xs border border-slate-200">
-                      <img
-                        src={mfaState.qr_code || ''}
-                        alt="Google Authenticator QR Code"
-                        className="w-40 h-40 object-contain mx-auto"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Manual Secret Key */}
-                {mfaState.secret && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span>Manual Entry Key:</span>
-                      <button
-                        type="button"
-                        onClick={handleCopySecret}
-                        className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-700 font-semibold cursor-pointer"
-                      >
-                        {copiedSecret ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            <span className="text-emerald-600">Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy Key</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <div className="font-mono text-center tracking-widest text-xs bg-slate-100 text-slate-800 p-2.5 rounded-xl border border-slate-200 select-all font-semibold break-all">
-                      {mfaState.secret}
-                    </div>
-                  </div>
-                )}
-
-                {/* Numbered Setup Instructions */}
-                <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 text-[11px] text-amber-900 space-y-1.5">
-                  <p className="font-bold flex items-center gap-1.5 text-amber-800">
-                    <Smartphone className="w-3.5 h-3.5" />
-                    <span>Setup Instructions:</span>
-                  </p>
-                  <ol className="list-decimal list-inside space-y-1 text-amber-900/90 pl-1 leading-relaxed">
-                    <li>Open <strong>Google Authenticator</strong> on your smartphone.</li>
-                    <li>Tap <strong>+</strong> and select <strong>Scan a QR code</strong> (or enter key manually).</li>
-                    <li>Enter the 6-digit rolling code generated in the app below.</li>
-                  </ol>
-                </div>
-              </div>
-            ) : (
-              /* Subsequent Logins Card */
-              <div className="text-center space-y-2">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center mx-auto shadow-xs">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                  Two-Factor Authentication (MFA)
-                </h2>
+        <div className="p-6 space-y-5">
+          {mfaState.mode === 'NONE' ? (
+            <>
+              <div className="text-center space-y-1">
+                <h2 className="text-sm font-bold text-slate-900">Institutional Google Sign-In</h2>
                 <p className="text-xs text-slate-500">
-                  Enter the 6-digit rolling verification code from your Google Authenticator app for{' '}
-                  <span className="font-medium text-slate-700 font-mono">{mfaState.email}</span>
+                  Access is restricted to verified institutional accounts authorized in the Campus Sentinel directory.
                 </p>
               </div>
-            )}
-
-            {/* Code Entry Input & Verify Button */}
-            <form onSubmit={handleVerifyMFA} className="space-y-4">
-              <div>
-                <label className="block text-center text-xs font-semibold text-slate-600 mb-2 uppercase tracking-wider">
-                  6-Digit Verification Code
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]*"
-                  maxLength={6}
-                  autoFocus
-                  value={totpCode}
-                  onChange={(e) => {
-                    const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                    setTotpCode(val);
-                  }}
-                  placeholder="000000"
-                  className="w-full tracking-[0.4em] font-mono text-center text-xl py-3 px-4 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-hidden bg-slate-50/50 font-bold text-slate-800"
-                />
-              </div>
 
               <button
-                type="submit"
-                disabled={isVerifying || totpCode.length !== 6}
-                className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-md transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:cursor-not-allowed"
+                type="button"
+                disabled={loading}
+                onClick={handleGoogleSignIn}
+                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm shadow-xs transition-all cursor-pointer disabled:opacity-50"
               >
-                {isVerifying ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Verifying Code...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Verify & Sign In</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
+                <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                  <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.25 0-6-2.19-6.98-5.14H1.01v3.14C3.02 21.14 7.18 24 12 24Z" />
+                  <path fill="#FBBC05" d="M5.02 14.03c-.25-.74-.39-1.54-.39-2.36s.14-1.62.39-2.36V6.17H1.01C.37 7.45 0 8.88 0 10.36s.37 2.91 1.01 4.19l4.01-3.14Z" />
+                  <path fill="#EA4335" d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.18 0 3.02 2.86 1.01 7.03l4.01 3.14C6 7.36 8.75 4.75 12 4.75Z" />
+                </svg>
+                {loading ? 'Verifying with Google...' : 'Sign in with Google'}
               </button>
 
-              <div className="text-center pt-1">
+              {authConfig.demo_mode && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <ShieldCheck className="w-4 h-4 text-amber-700" />
+                    Sandbox Demo Personas (DEMO_MODE Active)
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {DEMO_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        disabled={loading}
+                        onClick={() => void submitGooglePayload({ email: acc.email })}
+                        className="w-full text-left px-3 py-1.5 rounded-lg bg-white hover:bg-amber-100/70 border border-amber-200/80 text-xs flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="font-semibold text-slate-800">{acc.label}</span>
+                        <span className="text-[11px] text-slate-500">{acc.email}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-100 text-center">
+                <button
+                  type="button"
+                  onClick={onNavigatePublic}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:text-amber-800 cursor-pointer"
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  Emergency Hotlines &amp; Concern Tracking
+                </button>
+              </div>
+            </>
+          ) : (
+            <form onSubmit={handleMFAVerify} className="space-y-4">
+              <div className="flex items-center gap-2 text-indigo-700">
+                <Smartphone className="w-5 h-5" />
+                <h2 className="text-sm font-bold">
+                  {mfaState.mode === 'MFA_SETUP_REQUIRED' ? 'Set Up 2-Factor Authenticator' : 'Enter 2-Factor Verification Code'}
+                </h2>
+              </div>
+
+              <p className="text-xs text-slate-600">
+                Account: <strong>{mfaState.email}</strong>
+              </p>
+
+              {mfaState.mode === 'MFA_SETUP_REQUIRED' && mfaState.qrCode && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center space-y-2.5">
+                  <p className="text-xs text-slate-700">
+                    Scan this QR code with Google Authenticator or Microsoft Authenticator:
+                  </p>
+                  <img
+                    src={mfaState.qrCode}
+                    alt="TOTP QR Code"
+                    className="w-40 h-40 mx-auto rounded-lg border border-slate-200 bg-white p-1"
+                  />
+                  {mfaState.secret && (
+                    <div className="text-[11px] text-slate-500 font-mono bg-white border border-slate-200 rounded px-2 py-1 select-all">
+                      Secret: {mfaState.secret}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">6-Digit Authenticator Code</label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoFocus
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="000000"
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    setMfaState(null);
+                    setMfaState({ mode: 'NONE', ticket: '', email: '' });
                     setTotpCode('');
                   }}
-                  className="text-xs text-slate-500 hover:text-slate-700 inline-flex items-center gap-1.5 transition cursor-pointer"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to Sign In</span>
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? 'Verifying Code...' : 'Verify & Enter Portal'}
                 </button>
               </div>
             </form>
-          </div>
-        )}
-
-        {/* Public Incident Link */}
-        <div className="text-center pt-2 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={onNavigatePublic}
-            className="text-xs text-amber-700 hover:text-amber-800 font-semibold flex items-center justify-center gap-1.5 mx-auto transition cursor-pointer"
-          >
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-            <span>Submit a Concern / Incident Report (No Login Needed)</span>
-          </button>
+          )}
         </div>
       </div>
+
+      <p className="mt-5 text-[11px] text-slate-500 text-center max-w-md">
+        Protected under RA 10173 (Philippine Data Privacy Act of 2012). Campus Sentinel is a decision-support platform
+        operating under strict role-based isolation.
+      </p>
     </div>
   );
-};
+}

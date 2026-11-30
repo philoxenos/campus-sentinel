@@ -1,9 +1,14 @@
 package middleware
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"campus-sentinel/backend/internal/database"
@@ -12,7 +17,35 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-var JWTSecret = []byte("campus-sentinel-secret-key-2026-secure")
+var (
+	jwtSecretOnce sync.Once
+	jwtSecretKey  []byte
+)
+
+// GetJWTSecret returns the runtime JWT signing key from JWT_SECRET env var,
+// generating a cryptographically random ephemeral key in release mode if unset
+// instead of falling back to a hard-coded predictable secret.
+func GetJWTSecret() []byte {
+	jwtSecretOnce.Do(func() {
+		envSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+		if envSecret != "" {
+			jwtSecretKey = []byte(envSecret)
+			return
+		}
+		if os.Getenv("GIN_MODE") == "release" {
+			buf := make([]byte, 32)
+			if _, err := rand.Read(buf); err != nil {
+				log.Fatalf("[Security Fatal] JWT_SECRET not set and random entropy failed: %v", err)
+			}
+			log.Println("[Security Warning] JWT_SECRET is unset in release mode; generated ephemeral 256-bit key.")
+			jwtSecretKey = []byte(hex.EncodeToString(buf))
+			return
+		}
+		// Deterministic key only for local test runs when GIN_MODE != release
+		jwtSecretKey = []byte("campus-sentinel-dev-ephemeral-local-key")
+	})
+	return jwtSecretKey
+}
 
 type JWTClaims struct {
 	UserID    uint       `json:"user_id"`
@@ -23,7 +56,7 @@ type JWTClaims struct {
 	jwt.RegisteredClaims
 }
 
-// GenerateJWT creates a new JWT for an authenticated user.
+// GenerateJWT creates a signed 24-hour HS256 JWT for an authenticated user.
 func GenerateJWT(user model.User) (string, error) {
 	claims := JWTClaims{
 		UserID:    user.ID,
@@ -39,10 +72,10 @@ func GenerateJWT(user model.User) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(JWTSecret)
+	return token.SignedString(GetJWTSecret())
 }
 
-// AuthMiddleware validates JWT in the Authorization header.
+// AuthMiddleware validates the Bearer JWT and enforces live DB IsActive & Role hydration.
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
@@ -59,39 +92,44 @@ func AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		tokenString := parts[1]
 		claims := &JWTClaims{}
-
-		token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (interface{}, error) {
+		token, err := jwt.ParseWithClaims(parts[1], claims, func(token *jwt.Token) (interface{}, error) {
 			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 			}
-			return JWTSecret, nil
+			return GetJWTSecret(), nil
 		})
-
 		if err != nil || !token.Valid {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired authorization token"})
 			c.Abort()
 			return
 		}
 
-		var activeUser model.User
-		if err := database.DB.Select("id", "is_active").First(&activeUser, claims.UserID).Error; err != nil || !activeUser.IsActive {
+		var user model.User
+		if err := database.DB.Preload("ConsentRecord").First(&user, claims.UserID).Error; err != nil || !user.IsActive {
 			c.JSON(http.StatusForbidden, gin.H{"error": "This user account has been deactivated. Access revoked."})
 			c.Abort()
 			return
 		}
 
-		c.Set("userID", claims.UserID)
-		c.Set("userEmail", claims.Email)
-		c.Set("userRole", claims.Role)
-		c.Set("userName", fmt.Sprintf("%s %s", claims.FirstName, claims.LastName))
+		// Enforce student parental consent on active sessions
+		if user.Role == model.RoleStudent && user.ConsentRecord != nil && user.ConsentRecord.Status == "WITHDRAWN" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Student parental consent has been withdrawn. Access suspended."})
+			c.Abort()
+			return
+		}
+
+		c.Set("userID", user.ID)
+		c.Set("userEmail", user.Email)
+		c.Set("userRole", user.Role)
+		c.Set("userName", fmt.Sprintf("%s %s", user.FirstName, user.LastName))
+		c.Set("currentUser", user)
 
 		c.Next()
 	}
 }
 
-// RequireRole enforces Role-Based Access Control (RBAC).
+// RequireRole strictly enforces Option A canonical roles.
 func RequireRole(allowedRoles ...model.Role) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		roleVal, exists := c.Get("userRole")
@@ -102,7 +140,6 @@ func RequireRole(allowedRoles ...model.Role) gin.HandlerFunc {
 		}
 
 		currentRole := roleVal.(model.Role)
-
 		for _, role := range allowedRoles {
 			if currentRole == role {
 				c.Next()
@@ -111,41 +148,153 @@ func RequireRole(allowedRoles ...model.Role) gin.HandlerFunc {
 		}
 
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": fmt.Sprintf("Access forbidden for role '%s'. Allowed roles: %v", currentRole, allowedRoles),
+			"error": fmt.Sprintf("Access forbidden for role '%s'", currentRole),
 		})
 		c.Abort()
 	}
 }
 
-// LogAuditAction registers an entry in the audit trail.
-func LogAuditAction(c *gin.Context, actionType, targetResource string, targetID *uint, metadata string) {
+// RequireTeacherFlag checks that the caller is a Teacher holding the required GLC or SWC sub-flag.
+func RequireTeacherFlag(flag string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		uVal, exists := c.Get("currentUser")
+		if !exists {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+			c.Abort()
+			return
+		}
+		user := uVal.(model.User)
+		if user.Role != model.RoleTeacher {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Only flagged Teachers may access this escalation step"})
+			c.Abort()
+			return
+		}
+		switch flag {
+		case "GLC":
+			if !user.IsGLC {
+				c.JSON(http.StatusForbidden, gin.H{"error": "Grade Level Coordinator (is_glc) authorization required"})
+				c.Abort()
+				return
+			}
+		case "SWC":
+			if !user.IsSWCMember {
+				c.JSON(http.StatusForbidden, gin.H{"error": "Student Welfare Committee (is_swc_member) authorization required"})
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+// RequireStudentConsentAndAssent ensures STUDENT callers have GIVEN parental consent and recorded assent.
+func RequireStudentConsentAndAssent() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		uVal, exists := c.Get("currentUser")
+		if !exists {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+			c.Abort()
+			return
+		}
+		user := uVal.(model.User)
+		if user.Role != model.RoleStudent {
+			c.Next()
+			return
+		}
+		var consent model.ConsentRecord
+		if err := database.DB.Where("student_id = ?", user.ID).First(&consent).Error; err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Parental consent record is required before accessing student modules"})
+			c.Abort()
+			return
+		}
+		if consent.Status != "GIVEN" || !consent.StudentAssent {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Active parental consent and student assent are required under RA 10173"})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// LogSecurityAudit logs technical authentication, RBAC, provisioning, CSV, settings, and disposal events.
+func LogSecurityAudit(c *gin.Context, actionType, targetResource string, targetID *uint, metadata string) {
+	if database.DB == nil {
+		return
+	}
 	var actorID *uint
 	actorEmail := "anonymous"
 	actorRole := "PUBLIC"
 
-	if idVal, exists := c.Get("userID"); exists {
-		id := idVal.(uint)
-		actorID = &id
-	}
-	if emailVal, exists := c.Get("userEmail"); exists {
-		actorEmail = emailVal.(string)
-	}
-	if roleVal, exists := c.Get("userRole"); exists {
-		actorRole = string(roleVal.(model.Role))
+	if c != nil {
+		if idVal, exists := c.Get("userID"); exists {
+			id := idVal.(uint)
+			actorID = &id
+		}
+		if emailVal, exists := c.Get("userEmail"); exists {
+			actorEmail = emailVal.(string)
+		}
+		if roleVal, exists := c.Get("userRole"); exists {
+			actorRole = string(roleVal.(model.Role))
+		}
 	}
 
-	audit := model.AuditLog{
+	ip := "127.0.0.1"
+	ua := ""
+	if c != nil {
+		ip = c.ClientIP()
+		ua = c.Request.UserAgent()
+	}
+
+	audit := model.SecurityAuditLog{
 		ActorID:        actorID,
 		ActorEmail:     actorEmail,
 		ActorRole:      actorRole,
 		ActionType:     actionType,
 		TargetResource: targetResource,
 		TargetID:       targetID,
-		IPAddress:      c.ClientIP(),
-		UserAgent:      c.Request.UserAgent(),
+		IPAddress:      ip,
+		UserAgent:      ua,
 		Metadata:       metadata,
 		CreatedAt:      time.Now(),
 	}
+	database.DB.Create(&audit)
+}
 
+// LogClinicalAudit logs Guidance Counselor clinical actions & handoffs under PMP 6.10.
+func LogClinicalAudit(c *gin.Context, actionType string, studentID *uint, targetResource string, targetID *uint, metadata string) {
+	if database.DB == nil {
+		return
+	}
+	var actorID *uint
+	actorEmail := "system"
+	actorName := "System"
+
+	if c != nil {
+		if idVal, exists := c.Get("userID"); exists {
+			id := idVal.(uint)
+			actorID = &id
+		}
+		if emailVal, exists := c.Get("userEmail"); exists {
+			actorEmail = emailVal.(string)
+		}
+		if nameVal, exists := c.Get("userName"); exists {
+			actorName = nameVal.(string)
+		}
+	}
+
+	academicYear := database.GetSetting(database.DB, "academic_year", "2026-2027")
+
+	audit := model.ClinicalAuditLog{
+		ActorID:        actorID,
+		ActorEmail:     actorEmail,
+		ActorName:      actorName,
+		AcademicYear:   academicYear,
+		ActionType:     actionType,
+		StudentID:      studentID,
+		TargetResource: targetResource,
+		TargetID:       targetID,
+		Metadata:       metadata,
+		CreatedAt:      time.Now(),
+	}
 	database.DB.Create(&audit)
 }

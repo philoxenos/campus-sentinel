@@ -3,13 +3,28 @@ package database
 import (
 	"encoding/json"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"campus-sentinel/backend/internal/model"
 	"gorm.io/gorm"
 )
 
-// SeedSyntheticData seeds rich realistic demo data for presentations.
+func intPtr(v int) *int {
+	return &v
+}
+
+// GetBootstrapSuperAdminEmail returns the configured Super Admin email from SUPER_ADMIN_EMAIL env var.
+func GetBootstrapSuperAdminEmail() string {
+	email := strings.TrimSpace(os.Getenv("SUPER_ADMIN_EMAIL"))
+	if email == "" {
+		email = "gersanibalerwin@gmail.com"
+	}
+	return strings.ToLower(email)
+}
+
+// SeedSyntheticData seeds rich realistic Grades 7-12 academic prototype data across all 5 Option A roles.
 func SeedSyntheticData(db *gorm.DB) {
 	var userCount int64
 	db.Model(&model.User{}).Count(&userCount)
@@ -18,503 +33,490 @@ func SeedSyntheticData(db *gorm.DB) {
 		return
 	}
 
-	log.Println("[Seeder] Populating rich synthetic academic dataset for Grades 7-12...")
+	log.Println("[Seeder] Populating Option A synthetic Grades 7-12 dataset...")
+	today := time.Now()
+	superEmail := GetBootstrapSuperAdminEmail()
 
-	// 1. Staff and Counselors (Authentication handled via Google OAuth + TOTP; passwords omitted)
+	// 1. Staff, Counselors (grade-pair scoped), Principal, Admin, and Teachers (w/ GLC & SWC flags)
 	superAdmin := model.User{
-		Email:            "gersanibalerwin@gmail.com",
+		Email:            superEmail,
 		Role:             model.RoleAdmin,
-		FirstName:        "Lerwin",
-		LastName:         "Gersaniba",
-		AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin",
-		TOTPEnabled:      false,
+		FirstName:        "System",
+		LastName:         "Administrator",
+		AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=SuperAdmin",
 		IsActive:         true,
 		ProfileCompleted: true,
 	}
-	admin := model.User{
-		Email:       "admin@sentinel.edu",
-		Role:        model.RoleAdmin,
-		FirstName:   "System",
-		LastName:    "Administrator",
-		AvatarURL:   "https://api.dicebear.com/7.x/bottts/svg?seed=Admin",
-		TOTPEnabled: false,
-		IsActive:    true,
+	adminDemo := model.User{
+		Email:            "admin@sentinel.edu",
+		Role:             model.RoleAdmin,
+		FirstName:        "System",
+		LastName:         "Registrar",
+		AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=Registrar",
+		IsActive:         true,
+		ProfileCompleted: true,
 	}
-	counselor := model.User{
-		Email:       "counselor.santos@sentinel.edu",
-		Role:        model.RoleCounselor,
-		FirstName:   "Maria",
-		LastName:    "Santos",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Maria",
-		TOTPEnabled: false,
-		IsActive:    true,
+	principal := model.User{
+		Email:            "principal@sentinel.edu",
+		Role:             model.RolePrincipal,
+		FirstName:        "Victoria",
+		LastName:         "Bautista",
+		Bio:              "School Principal — Institutional Oversight & Major Sanctions",
+		AvatarURL:        "https://api.dicebear.com/7.x/avataaars/svg?seed=Victoria",
+		IsActive:         true,
+		ProfileCompleted: true,
 	}
-	glc := model.User{
-		Email:       "glc.reyes@sentinel.edu",
-		Role:        model.RoleGLC,
-		FirstName:   "Gabriel",
-		LastName:    "Reyes",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Gabriel",
-		TOTPEnabled: false,
-		IsActive:    true,
+	// Grade-pair Counselors (Grades 7-8, Grades 9-10, Grades 11-12)
+	counselor78 := model.User{
+		Email:              "counselor.lim@sentinel.edu",
+		Role:               model.RoleCounselor,
+		FirstName:          "Clarissa",
+		LastName:           "Lim",
+		Bio:                "Guidance Counselor — Grades 7–8",
+		AvatarURL:          "https://api.dicebear.com/7.x/avataaars/svg?seed=Clarissa",
+		AssignedGradeStart: intPtr(7),
+		AssignedGradeEnd:   intPtr(8),
+		IsActive:           true,
+		ProfileCompleted:   true,
 	}
-	teacher1 := model.User{
-		Email:       "adviser.cruz@sentinel.edu",
-		Role:        model.RoleTeacher,
-		FirstName:   "Elena",
-		LastName:    "Cruz",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Elena",
-		TOTPEnabled: false,
-		IsActive:    true,
+	counselor910 := model.User{
+		Email:              "counselor.santos@sentinel.edu",
+		Role:               model.RoleCounselor,
+		FirstName:          "Maria",
+		LastName:           "Santos",
+		Bio:                "Guidance Counselor — Grades 9–10",
+		AvatarURL:          "https://api.dicebear.com/7.x/avataaars/svg?seed=Maria",
+		AssignedGradeStart: intPtr(9),
+		AssignedGradeEnd:   intPtr(10),
+		IsActive:           true,
+		ProfileCompleted:   true,
 	}
-	teacher2 := model.User{
-		Email:       "adviser.delrosario@sentinel.edu",
-		Role:        model.RoleTeacher,
-		FirstName:   "Mark",
-		LastName:    "Del Rosario",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Mark",
-		TOTPEnabled: false,
-		IsActive:    true,
+	counselor1112 := model.User{
+		Email:              "counselor.mendoza@sentinel.edu",
+		Role:               model.RoleCounselor,
+		FirstName:          "Rafael",
+		LastName:           "Mendoza",
+		Bio:                "Guidance Counselor — Grades 11–12",
+		AvatarURL:          "https://api.dicebear.com/7.x/avataaars/svg?seed=Rafael",
+		AssignedGradeStart: intPtr(11),
+		AssignedGradeEnd:   intPtr(12),
+		IsActive:           true,
+		ProfileCompleted:   true,
 	}
 
-	db.Create(&superAdmin)
-	db.Create(&admin)
-	db.Create(&counselor)
-	db.Create(&glc)
+	// Homeroom Advisers + GLC & SWC teacher sub-flags (PMP Sec. 5.10)
+	teacherGLC9 := model.User{
+		Email:            "glc.reyes@sentinel.edu",
+		Role:             model.RoleTeacher,
+		FirstName:        "Gabriel",
+		LastName:         "Reyes",
+		Bio:              "Grade 9 Level Coordinator & Adviser",
+		AvatarURL:        "https://api.dicebear.com/7.x/avataaars/svg?seed=Gabriel",
+		IsGLC:            true,
+		GLCGradeLevel:    intPtr(9),
+		IsActive:         true,
+		ProfileCompleted: true,
+	}
+	teacher1 := model.User{
+		Email:            "adviser.cruz@sentinel.edu",
+		Role:             model.RoleTeacher,
+		FirstName:        "Elena",
+		LastName:         "Cruz",
+		Bio:              "Grade 9 Diamond Adviser & SWC Representative",
+		AvatarURL:        "https://api.dicebear.com/7.x/avataaars/svg?seed=Elena",
+		IsSWCMember:      true,
+		SWCGradeLevel:    intPtr(9),
+		IsActive:         true,
+		ProfileCompleted: true,
+	}
+	teacher2 := model.User{
+		Email:            "adviser.delrosario@sentinel.edu",
+		Role:             model.RoleTeacher,
+		FirstName:        "Mark",
+		LastName:         "Del Rosario",
+		Bio:              "Grade 10 Ruby Adviser & GLC",
+		AvatarURL:        "https://api.dicebear.com/7.x/avataaars/svg?seed=Mark",
+		IsGLC:            true,
+		GLCGradeLevel:    intPtr(10),
+		IsSWCMember:      true,
+		SWCGradeLevel:    intPtr(10),
+		IsActive:         true,
+		ProfileCompleted: true,
+	}
+
+	if superEmail != "admin@sentinel.edu" {
+		db.Create(&superAdmin)
+	}
+	db.Create(&adminDemo)
+	db.Create(&principal)
+	db.Create(&counselor78)
+	db.Create(&counselor910)
+	db.Create(&counselor1112)
+	db.Create(&teacherGLC9)
 	db.Create(&teacher1)
 	db.Create(&teacher2)
 
-	// 2. Classes
-	classG9 := model.Class{
-		GradeLevel:  9,
-		SectionName: "Diamond",
-		SchoolYear:  "2026-2027",
-		AdviserID:   &teacher1.ID,
-	}
-	classG10 := model.Class{
-		GradeLevel:  10,
-		SectionName: "Ruby",
-		SchoolYear:  "2026-2027",
-		AdviserID:   &teacher2.ID,
-	}
-	classG7 := model.Class{
-		GradeLevel:  7,
-		SectionName: "Sapphire",
-		SchoolYear:  "2026-2027",
-	}
-	classG11 := model.Class{
-		GradeLevel:  11,
-		SectionName: "STEM A",
-		SchoolYear:  "2026-2027",
-	}
+	// 2. Classes across Grades 7-12
+	classG7 := model.Class{GradeLevel: 7, SectionName: "Sapphire", SchoolYear: "2026-2027", AdviserID: &teacher1.ID}
+	classG8 := model.Class{GradeLevel: 8, SectionName: "Emerald", SchoolYear: "2026-2027", AdviserID: &teacherGLC9.ID}
+	classG9 := model.Class{GradeLevel: 9, SectionName: "Diamond", SchoolYear: "2026-2027", AdviserID: &teacher1.ID}
+	classG10 := model.Class{GradeLevel: 10, SectionName: "Ruby", SchoolYear: "2026-2027", AdviserID: &teacher2.ID}
+	classG11 := model.Class{GradeLevel: 11, SectionName: "STEM A", SchoolYear: "2026-2027", AdviserID: &teacher2.ID}
+	db.Create(&classG7)
+	db.Create(&classG8)
 	db.Create(&classG9)
 	db.Create(&classG10)
-	db.Create(&classG7)
 	db.Create(&classG11)
 
-	// 3. Students
-	// Student 1: High Risk Story (Juan Dela Cruz)
-	studentJuan := model.User{
-		Email:       "student.juan@sentinel.edu",
-		Role:        model.RoleStudent,
-		FirstName:   "Juan",
-		LastName:    "Dela Cruz",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Juan",
-		TOTPEnabled: false,
-		IsActive:    true,
-	}
-	// Student 2: Moderate Risk / Mood Decline Story (Miguel Bautista)
-	studentMiguel := model.User{
-		Email:       "student.miguel@sentinel.edu",
-		Role:        model.RoleStudent,
-		FirstName:   "Miguel",
-		LastName:    "Bautista",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Miguel",
-		TOTPEnabled: false,
-		IsActive:    true,
-	}
-	// Student 3: Low Risk / Positive Story (Althea Mendoza)
-	studentAlthea := model.User{
-		Email:       "student.althea@sentinel.edu",
-		Role:        model.RoleStudent,
-		FirstName:   "Althea",
-		LastName:    "Mendoza",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Althea",
-		TOTPEnabled: false,
-		IsActive:    true,
-	}
-	// Student 4: Bea Garcia
-	studentBea := model.User{
-		Email:       "student.bea@sentinel.edu",
-		Role:        model.RoleStudent,
-		FirstName:   "Bea",
-		LastName:    "Garcia",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Bea",
-		TOTPEnabled: false,
-		IsActive:    true,
-	}
-	// Student 5: Paolo Ramos
-	studentPaolo := model.User{
-		Email:       "student.paolo@sentinel.edu",
-		Role:        model.RoleStudent,
-		FirstName:   "Paolo",
-		LastName:    "Ramos",
-		AvatarURL:   "https://api.dicebear.com/7.x/avataaars/svg?seed=Paolo",
-		TOTPEnabled: false,
-		IsActive:    true,
+	// 3. Students & Consent Records
+	studentsData := []struct {
+		email     string
+		first     string
+		last      string
+		idNum     string
+		classObj  model.Class
+		counselor uint
+		assent    bool
+		consent   string
+	}{
+		{"student.juan@sentinel.edu", "Juan", "Dela Cruz", "UPIS-2026-901", classG9, counselor910.ID, true, "GIVEN"},
+		{"student.miguel@sentinel.edu", "Miguel", "Bautista", "UPIS-2026-902", classG9, counselor910.ID, true, "GIVEN"},
+		{"student.althea@sentinel.edu", "Althea", "Mendoza", "UPIS-2026-903", classG9, counselor910.ID, true, "GIVEN"},
+		{"student.bea@sentinel.edu", "Bea", "Garcia", "UPIS-2026-1001", classG10, counselor910.ID, true, "GIVEN"},
+		{"student.paolo@sentinel.edu", "Paolo", "Ramos", "UPIS-2026-1002", classG10, counselor910.ID, true, "GIVEN"},
+		{"student.carlo@sentinel.edu", "Carlo", "Villanueva", "UPIS-2026-701", classG7, counselor78.ID, false, "GIVEN"},
 	}
 
-	db.Create(&studentJuan)
-	db.Create(&studentMiguel)
-	db.Create(&studentAlthea)
-	db.Create(&studentBea)
-	db.Create(&studentPaolo)
+	createdStudents := make([]model.User, len(studentsData))
+	for i, s := range studentsData {
+		u := model.User{
+			Email:            s.email,
+			Role:             model.RoleStudent,
+			FirstName:        s.first,
+			LastName:         s.last,
+			AvatarURL:        "https://api.dicebear.com/7.x/avataaars/svg?seed=" + s.first,
+			IsActive:         true,
+			ProfileCompleted: true,
+		}
+		db.Create(&u)
+		createdStudents[i] = u
 
-	// Profiles
-	db.Create(&model.StudentProfile{
-		UserID:              studentJuan.ID,
-		StudentIDNumber:     "UPIS-2026-901",
-		ClassID:             classG9.ID,
-		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor.ID,
-	})
-	db.Create(&model.StudentProfile{
-		UserID:              studentMiguel.ID,
-		StudentIDNumber:     "UPIS-2026-902",
-		ClassID:             classG9.ID,
-		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor.ID,
-	})
-	db.Create(&model.StudentProfile{
-		UserID:              studentAlthea.ID,
-		StudentIDNumber:     "UPIS-2026-903",
-		ClassID:             classG9.ID,
-		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor.ID,
-	})
-	db.Create(&model.StudentProfile{
-		UserID:              studentBea.ID,
-		StudentIDNumber:     "UPIS-2026-1001",
-		ClassID:             classG10.ID,
-		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor.ID,
-	})
-	db.Create(&model.StudentProfile{
-		UserID:              studentPaolo.ID,
-		StudentIDNumber:     "UPIS-2026-1002",
-		ClassID:             classG10.ID,
-		ParentConsentGiven:  true,
-		AssignedCounselorID: &counselor.ID,
-	})
+		db.Create(&model.StudentProfile{
+			UserID:              u.ID,
+			StudentIDNumber:     s.idNum,
+			ClassID:             s.classObj.ID,
+			ParentConsentGiven:  s.consent == "GIVEN",
+			LifecycleStatus:     "ACTIVE",
+			AssignedCounselorID: &s.counselor,
+		})
+		db.Create(&model.EnrollmentHistory{
+			StudentID:    u.ID,
+			AcademicYear: s.classObj.SchoolYear,
+			GradeLevel:   s.classObj.GradeLevel,
+			SectionName:  s.classObj.SectionName,
+			AdviserID:    s.classObj.AdviserID,
+		})
+		now := today
+		var assentAt *time.Time
+		if s.assent {
+			assentAt = &now
+		}
+		db.Create(&model.ConsentRecord{
+			StudentID:     u.ID,
+			Status:        s.consent,
+			GivenBy:       "Parent / Guardian of " + s.first,
+			Relationship:  "Parent/Guardian",
+			NoticeVersion: "v1.0-RA10173",
+			DateGiven:     &now,
+			StudentAssent: s.assent,
+			AssentDate:    assentAt,
+		})
+	}
 
-	// 4. Daily Mood Check-Ins for Past 14 Days
-	today := time.Now()
-	for i := 13; i >= 0; i-- {
+	studentJuan := createdStudents[0]
+	studentMiguel := createdStudents[1]
+	studentAlthea := createdStudents[2]
+	studentPaolo := createdStudents[4]
+
+	// 4. Optional Student Self-Mood Logs & Teacher Quick Mood Flags
+	for i := 6; i >= 0; i-- {
 		d := today.AddDate(0, 0, -i).Format("2006-01-02")
-
-		// Althea: Consistently happy/good (4-5)
-		db.Create(&model.DailyMood{
-			StudentID: studentAlthea.ID,
-			CheckDate: d,
-			Score:     4 + (i % 2),
-			Note:      "Enjoying group study and science project!",
-		})
-
-		// Miguel: Declining mood story (starts 4, drops to 2, 1)
-		miguelScore := 4
-		miguelNote := "Feeling fine"
-		if i < 7 {
-			miguelScore = 2
-			miguelNote = "Feeling exhausted and unmotivated today"
-		}
-		if i < 3 {
-			miguelScore = 1
-			miguelNote = "Hard to focus, very anxious about family situation"
-		}
-		db.Create(&model.DailyMood{
-			StudentID: studentMiguel.ID,
-			CheckDate: d,
-			Score:     miguelScore,
-			Note:      miguelNote,
-		})
-
-		// Juan: Irregular, low moods (2, 1, 2)
-		juanScore := 2
-		if i%3 == 0 {
-			juanScore = 1
-		}
-		db.Create(&model.DailyMood{
-			StudentID: studentJuan.ID,
-			CheckDate: d,
-			Score:     juanScore,
-			Note:      "Didn't sleep well",
+		db.Create(&model.DailyMood{StudentID: studentAlthea.ID, CheckDate: d, Score: 5, Note: "Excited for science exhibit"})
+		db.Create(&model.DailyMood{StudentID: studentMiguel.ID, CheckDate: d, Score: 2, Note: "Feeling stressed over exams"})
+	}
+	// Teacher mood flags for Miguel (3 negative entries -> flagged)
+	for i := 1; i <= 3; i++ {
+		db.Create(&model.TeacherMoodCheckIn{
+			StudentID:    studentMiguel.ID,
+			TeacherID:    teacher1.ID,
+			CheckDate:    today.AddDate(0, 0, -i*2).Format("2006-01-02"),
+			MoodSelected: "SAD",
+			Notes:        "Appeared withdrawn and exhausted before homeroom",
+			Flagged:      true,
 		})
 	}
 
-	// 5. Attendance Records
-	// Juan has 4 unexcused absences and cuts
-	db.Create(&model.AttendanceLog{
-		StudentID:    studentJuan.ID,
-		ClassID:      classG9.ID,
-		RecordedDate: today.AddDate(0, 0, -1).Format("2006-01-02"),
-		Status:       "CUTTING_CLASS",
-		Remarks:      "Absent during 3rd and 4th period without leave",
-		RecordedByID: teacher1.ID,
-	})
-	db.Create(&model.AttendanceLog{
-		StudentID:    studentJuan.ID,
-		ClassID:      classG9.ID,
-		RecordedDate: today.AddDate(0, 0, -3).Format("2006-01-02"),
-		Status:       "UNEXCUSED_ABSENCE",
-		Remarks:      "No excuse letter provided",
-		RecordedByID: teacher1.ID,
-	})
-	db.Create(&model.AttendanceLog{
-		StudentID:    studentJuan.ID,
-		ClassID:      classG9.ID,
-		RecordedDate: today.AddDate(0, 0, -5).Format("2006-01-02"),
-		Status:       "UNEXCUSED_ABSENCE",
-		Remarks:      "Absent from homeroom",
-		RecordedByID: teacher1.ID,
-	})
+	// 5. Lightweight Absence Logs (3 consecutive Mon-Fri days for Juan -> Flagged)
+	absDates := consecutiveSchoolDaysBack(today, 3)
+	for _, ad := range absDates {
+		db.Create(&model.AbsenceLog{
+			StudentID:   studentJuan.ID,
+			ClassID:     classG9.ID,
+			TeacherID:   teacher1.ID,
+			AbsenceDate: ad,
+			Reason:      "Unexcused absence during homeroom and morning classes",
+			IsExcused:   false,
+			Flagged:     true,
+		})
+	}
 
-	// 6. Teacher Observations
+	// 6. Behavioral Observations
 	db.Create(&model.BehavioralObservation{
 		StudentID:       studentJuan.ID,
 		ObserverID:      teacher1.ID,
 		ObservationDate: today.AddDate(0, 0, -2).Format("2006-01-02"),
 		Category:        "AGGRESSION",
-		Details:         "Violent desk slamming during recess when asked to submit assignment. Showed intense agitation.",
+		Details:         "Desk slamming during recess transition.",
 		Severity:        "URGENT",
 	})
 	db.Create(&model.BehavioralObservation{
 		StudentID:       studentMiguel.ID,
 		ObserverID:      teacher1.ID,
-		ObservationDate: today.AddDate(0, 0, -4).Format("2006-01-02"),
+		ObservationDate: today.AddDate(0, 0, -3).Format("2006-01-02"),
 		Category:        "SOCIAL_WITHDRAWAL",
-		Details:         "Miguel has stopped participating in class discussions and sits isolated near the back row.",
+		Details:         "Avoided peer collaboration and sat alone all week.",
 		Severity:        "MODERATE",
 	})
-
-	// 7. Incident Reports
-	db.Create(&model.IncidentReport{
-		TrackingCode:        "CS-2026-9041",
-		ReporterType:        "STUDENT",
-		ReporterID:          &studentAlthea.ID,
-		TargetStudentID:     &studentJuan.ID,
-		IncidentDate:        today.AddDate(0, 0, -2),
-		Location:            "Building B, 2nd Floor Restroom",
-		Category:            "WEAPON_THREAT",
-		Urgency:             "CRITICAL_IMMEDIATE",
-		Narrative:           "Heard Juan whispering with an older peer about bringing a knife to campus after a fight outside.",
-		Status:              "INVESTIGATING",
-		AssignedCounselorID: &counselor.ID,
-	})
-	db.Create(&model.IncidentReport{
-		TrackingCode:        "CS-2026-8812",
-		ReporterType:        "BYSTANDER_ANONYMOUS",
-		TargetStudentID:     &studentPaolo.ID,
-		IncidentDate:        today.AddDate(0, 0, -6),
-		Location:            "School Cafeteria",
-		Category:            "BULLYING",
-		Urgency:             "ELEVATED",
-		Narrative:           "Student was observed cornering Grade 7 students and demanding lunch money repeatedly.",
-		Status:              "SUBSTANTIATED",
-		AssignedCounselorID: &counselor.ID,
+	db.Create(&model.BehavioralObservation{
+		StudentID:       studentAlthea.ID,
+		ObserverID:      teacher1.ID,
+		ObservationDate: today.AddDate(0, 0, -1).Format("2006-01-02"),
+		Category:        "POSITIVE_GROWTH",
+		Details:         "Voluntarily tutored classmates in Algebra review.",
+		Severity:        "MILD",
 	})
 
-	// 8. Kudos Wall Posts
-	db.Create(&model.KudosPost{
+	// 7. Kudos Wall & Vent Space (1-on-1 private)
+	db.Create(&model.KudosWallPost{
 		SenderID:      studentAlthea.ID,
 		RecipientName: "Grade 9 Diamond",
-		Message:       "Big shoutout to everyone who contributed to our Science Fair exhibit! We did an amazing job together!",
+		Message:       "Thank you classmates for staying after class to clean the lab together!",
 		Category:      "TEAMWORK",
+		Visibility:    "PUBLIC",
 		CreatedAt:     today.AddDate(0, 0, -1),
 	})
-	db.Create(&model.KudosPost{
-		SenderID:      teacher1.ID,
-		RecipientName: "All Students",
-		Message:       "So proud of the empathy and mutual respect shown during this week's homeroom session. Keep shining!",
-		Category:      "ENCOURAGEMENT",
-		CreatedAt:     today.AddDate(0, 0, -2),
-	})
-	db.Create(&model.KudosPost{
-		SenderID:      studentMiguel.ID,
-		RecipientName: "Ma'am Cruz",
-		Message:       "Thank you Ma'am Cruz for your patience and for checking in on us today. It means a lot.",
-		Category:      "APPRECIATION",
-		CreatedAt:     today.AddDate(0, 0, -3),
-	})
 
-	// 9. Vent Space Thread & Messages (Miguel with Counselor Santos)
-	threadMiguel := model.VentThread{
+	thMiguel := model.VentThread{
 		StudentID:         studentMiguel.ID,
-		CounselorID:       counselor.ID,
-		ComfortPreference: "INSPIRATIONAL_QUOTE",
+		CounselorID:       counselor910.ID,
+		ComfortPreference: "GENERAL_QUOTE",
 		Status:            "COUNSELOR_REPLIED",
 	}
-	db.Create(&threadMiguel)
-
-	db.Create(&model.VentMessage{
-		ThreadID:  threadMiguel.ID,
-		SenderID:  studentMiguel.ID,
-		Message:   "Ma'am Santos, I'm finding it really hard to keep up with school lately. Everything feels overwhelming at home and I feel like I'm letting everyone down.",
-		CreatedAt: today.AddDate(0, 0, -3),
+	db.Create(&thMiguel)
+	db.Create(&model.VentEntry{
+		ThreadID:       thMiguel.ID,
+		SenderID:       studentMiguel.ID,
+		StudentID:      studentMiguel.ID,
+		Content:        "I feel overwhelmed with family expectations and can barely sleep before quizzes.",
+		MatchedEmotion: "ANXIETY",
+		Source:         "VENT_DIRECT",
+		CreatedAt:      today.AddDate(0, 0, -2),
 	})
-	db.Create(&model.VentMessage{
-		ThreadID:  threadMiguel.ID,
-		SenderID:  counselor.ID,
-		Message:   "Hello Miguel. Thank you so much for reaching out to me here. It takes real courage to share how you feel. You are not alone, and we can work through this step by step. Would you be comfortable stopping by the Guidance Office tomorrow during recess for a light chat?",
-		CreatedAt: today.AddDate(0, 0, -2),
-	})
-
-	// 10. Daily Widget (Verse / Word of the Day)
-	db.Create(&model.DailyWidget{
-		DisplayDate:       today.Format("2006-01-02"),
-		QuoteText:         "Do not be anxious about anything, but in every situation, by prayer and petition, with thanksgiving, present your requests to God.",
-		SourceAttribution: "Philippians 4:6-7",
-		Category:          "BIBLE_VERSE",
-	})
-	db.Create(&model.DailyWidget{
-		DisplayDate:       today.AddDate(0, 0, -1).Format("2006-01-02"),
-		QuoteText:         "Courage doesn't always roar. Sometimes courage is the quiet voice at the end of the day saying, 'I will try again tomorrow.'",
-		SourceAttribution: "Mary Anne Radmacher",
-		Category:          "INSPIRATIONAL",
-	})
-
-	// 11. Counseling Case (Juan Dela Cruz)
-	db.Create(&model.CounselingCase{
-		StudentID:         studentJuan.ID,
-		CounselorID:       counselor.ID,
-		CaseTitle:         "High Risk Escalation: Aggression & Threat Report",
-		Stage:             "SWC_REFERRED",
-		ConfidentialNotes: "Student attended initial intake. Notified homeroom adviser and scheduled parent conference for Friday. Case referred to Student Welfare Committee (SWC) regarding weapon threat investigation.",
-		ParentNotified:    true,
-		SWCRecommendation: "Emergency intake with parent guardian, suspension of campus access pending behavioral clearance.",
-		PrincipalAction:   "Approved counseling intake protocol and parent conference scheduled.",
-	})
-
-	// 12. Pre-calculated Risk Evaluations
-	juanBreakdown, _ := json.Marshal(map[string]interface{}{
-		"attendance_score":  30,
-		"incident_score":    60,
-		"observation_score": 25,
-		"mood_score":        10,
-		"critical_trigger":  true,
-		"triggers": []string{
-			"Reported weapon sighting or firearm threat",
-			"Urgent teacher observation: AGGRESSION",
-			"3+ unexcused absences and cutting classes",
-		},
-	})
-	db.Create(&model.RiskEvaluation{
-		StudentID:       studentJuan.ID,
-		RiskLevel:       "HIGH_CRITICAL",
-		TotalScore:      85,
-		BreakdownJSON:   string(juanBreakdown),
-		LastEvaluatedAt: today,
-	})
-
-	miguelBreakdown, _ := json.Marshal(map[string]interface{}{
-		"attendance_score":  0,
-		"incident_score":    0,
-		"observation_score": 15,
-		"mood_score":        15,
-		"critical_trigger":  false,
-		"triggers": []string{
-			"Sustained distress / consecutive low mood scores (1-2) over 7 days",
-			"Moderate observation: SOCIAL_WITHDRAWAL",
-		},
-	})
-	db.Create(&model.RiskEvaluation{
-		StudentID:       studentMiguel.ID,
-		RiskLevel:       "MODERATE",
-		TotalScore:      45,
-		BreakdownJSON:   string(miguelBreakdown),
-		LastEvaluatedAt: today,
-	})
-
-	altheaBreakdown, _ := json.Marshal(map[string]interface{}{
-		"attendance_score":  0,
-		"incident_score":    0,
-		"observation_score": 0,
-		"mood_score":        0,
-		"critical_trigger":  false,
-		"triggers":          []string{"Normal baseline behavior"},
-	})
-	db.Create(&model.RiskEvaluation{
-		StudentID:       studentAlthea.ID,
-		RiskLevel:       "LOW",
-		TotalScore:      0,
-		BreakdownJSON:   string(altheaBreakdown),
-		LastEvaluatedAt: today,
-	})
-
-	// 13. Audit Log Entries
-	db.Create(&model.AuditLog{
-		ActorID:        &counselor.ID,
-		ActorEmail:     counselor.Email,
-		ActorRole:      "COUNSELOR",
-		ActionType:     "VIEW_STUDENT_RECORD",
-		TargetResource: "StudentProfile",
-		TargetID:       &studentJuan.ID,
-		IPAddress:      "127.0.0.1",
-		UserAgent:      "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-		Metadata:       `{"reason": "Triage following weapon threat report CS-2026-9041"}`,
+	db.Create(&model.VentEntry{
+		ThreadID:       thMiguel.ID,
+		SenderID:       counselor910.ID,
+		StudentID:      studentMiguel.ID,
+		Content:        "Hi Miguel, thank you for trusting me with this. Drop by Room 204 during break so we can talk privately.",
+		MatchedEmotion: "GENERAL",
+		Source:         "VENT_DIRECT",
 		CreatedAt:      today.AddDate(0, 0, -1),
 	})
-	db.Create(&model.AuditLog{
-		ActorID:        &admin.ID,
-		ActorEmail:     admin.Email,
+
+	// 8. Decoupled Named Concern Reports (Peer & External — invisible to GLC/SWC)
+	g9 := 9
+	cr1 := model.ConcernReport{
+		TrackingCode:             "CNR-2026-101",
+		SubjectStudentID:         &studentMiguel.ID,
+		SubjectStudentName:       "Miguel Bautista",
+		SubjectGradeLevel:        &g9,
+		ReporterType:             "PEER",
+		Category:                 "STRESS_DISTRESS",
+		ObservationDetails:       "He has been skipping lunch and looking really hopeless all week.",
+		Location:                 "Classroom 301",
+		Status:                   "UNDER_REVIEW",
+		AssignedCounselorID:      &counselor910.ID,
+		DiscloseReporterIdentity: false,
+	}
+	db.Create(&cr1)
+	db.Create(&model.ConcernReportReporter{
+		ReportID:       cr1.ID,
+		ReporterUserID: &studentAlthea.ID,
+	})
+
+	g10 := 10
+	cr2 := model.ConcernReport{
+		TrackingCode:        "CNR-2026-102",
+		SubjectStudentID:    &studentPaolo.ID,
+		SubjectStudentName:  "Paolo Ramos",
+		SubjectGradeLevel:   &g10,
+		ReporterType:        "EXTERNAL",
+		Category:            "BULLYING",
+		ObservationDetails:  "Parent phoned Guidance Office reporting repeated hallway intimidation.",
+		Location:            "Gate 2 Walkway",
+		Status:              "SUBMITTED",
+		AssignedCounselorID: &counselor910.ID,
+	}
+	db.Create(&cr2)
+	db.Create(&model.ConcernReportReporter{
+		ReportID:                     cr2.ID,
+		ExternalReporterName:         "Mrs. Elena Ramos",
+		ExternalReporterRelationship: "Parent/Guardian",
+		ExternalContact:              "0917-555-0192",
+	})
+
+	// 9. Formal Incidents (PMP 5.10 / 6.8 GLC -> SWC -> Principal Escalation)
+	db.Create(&model.FormalIncident{
+		ReferenceCode:     "INC-2026-9041",
+		StudentID:         studentJuan.ID,
+		FiledByID:         teacher1.ID,
+		GradeLevel:        9,
+		AssignedGLCID:     &teacherGLC9.ID,
+		AssignedSWCID:     &teacher1.ID,
+		Title:             "Physical Threat & Suspected Sharp Object Report",
+		IncidentType:      "WEAPON_THREAT",
+		Location:          "Building B Corridor",
+		IncidentDate:      today.AddDate(0, 0, -3),
+		Severity:          "SEVERE",
+		Description:       "Observed threatening a peer outside locker bay after dismissal.",
+		Classification:    "MAJOR",
+		Status:            "PRINCIPAL_REVIEW",
+		GLCNotes:          "Initial GLC conference conducted; classified Major due to credible weapon mention.",
+		SWCRecommendation: "Mandatory parent-guardian conference, temporary campus supervision plan, and behavioral counseling.",
+		ParentContacted:   true,
+		SLADueDate:        today.AddDate(0, 0, 38),
+		DateFiled:         today.AddDate(0, 0, -2),
+	})
+
+	// 10. Counseling Case + Encounter
+	cc := model.CounselingCase{
+		StudentID:         studentJuan.ID,
+		CounselorID:       counselor910.ID,
+		CaseTitle:         "Preventive Behavioral & Anger Support Intake",
+		Stage:             "SWC_REFERRED",
+		ConfidentialNotes: "Conducted initial wellness intake; exploring home stressors and peer triggers.",
+		ParentNotified:    true,
+		SWCRecommendation: "Weekly anger regulation sessions + parent check-in.",
+	}
+	db.Create(&cc)
+	db.Create(&model.CaseEncounter{
+		CaseID:         cc.ID,
+		CounselorID:    counselor910.ID,
+		EncounterDate:  today.AddDate(0, 0, -1),
+		Mode:           "IN_PERSON",
+		Notes:          "Student responsive during second check-in; agreed to cooling-off protocol.",
+		FollowUpNeeded: true,
+	})
+
+	// 11. 4-Tier Risk Evaluations & Historical Monthly Snapshots
+	juanJSON, _ := json.Marshal(map[string]interface{}{
+		"absence_score": 25, "mood_score": 0, "observation_score": 25, "incident_score": 75, "vent_flag_score": 0,
+		"triggers": []string{"3 consecutive school-day absences", "URGENT observation: AGGRESSION", "Major Formal Incident: WEAPON_THREAT"},
+	})
+	db.Create(&model.RiskEvaluation{StudentID: studentJuan.ID, RiskLevel: "CRITICAL", TotalScore: 100, BreakdownJSON: string(juanJSON), LastEvaluatedAt: today})
+
+	miguelJSON, _ := json.Marshal(map[string]interface{}{
+		"absence_score": 0, "mood_score": 20, "observation_score": 15, "incident_score": 0, "vent_flag_score": 0,
+		"triggers": []string{"3+ negative teacher mood flags", "MODERATE observation: SOCIAL_WITHDRAWAL"},
+	})
+	db.Create(&model.RiskEvaluation{StudentID: studentMiguel.ID, RiskLevel: "MEDIUM", TotalScore: 35, BreakdownJSON: string(miguelJSON), LastEvaluatedAt: today})
+
+	altheaJSON, _ := json.Marshal(map[string]interface{}{
+		"absence_score": 0, "mood_score": 0, "observation_score": 0, "incident_score": 0, "vent_flag_score": 0,
+		"triggers": []string{"Positive behavioral growth observed"},
+	})
+	db.Create(&model.RiskEvaluation{StudentID: studentAlthea.ID, RiskLevel: "LOW", TotalScore: 0, BreakdownJSON: string(altheaJSON), LastEvaluatedAt: today})
+
+	prevMonth := today.AddDate(0, -1, 0).Format("2006-01")
+	currMonth := today.Format("2006-01")
+	db.Create(&model.RiskSnapshot{StudentID: studentJuan.ID, GradeLevel: 9, SectionName: "Diamond", SnapshotMonth: prevMonth, RiskLevel: "HIGH", TotalScore: 55, RecordedAt: today.AddDate(0, -1, 0)})
+	db.Create(&model.RiskSnapshot{StudentID: studentJuan.ID, GradeLevel: 9, SectionName: "Diamond", SnapshotMonth: currMonth, RiskLevel: "CRITICAL", TotalScore: 100, RecordedAt: today})
+	db.Create(&model.RiskSnapshot{StudentID: studentMiguel.ID, GradeLevel: 9, SectionName: "Diamond", SnapshotMonth: prevMonth, RiskLevel: "LOW", TotalScore: 15, RecordedAt: today.AddDate(0, -1, 0)})
+	db.Create(&model.RiskSnapshot{StudentID: studentMiguel.ID, GradeLevel: 9, SectionName: "Diamond", SnapshotMonth: currMonth, RiskLevel: "MEDIUM", TotalScore: 35, RecordedAt: today})
+
+	// 12. Dual Audit Logs
+	db.Create(&model.ClinicalAuditLog{
+		ActorID:        &counselor910.ID,
+		ActorEmail:     counselor910.Email,
+		ActorName:      "Maria Santos",
+		AcademicYear:   "2026-2027",
+		ActionType:     "VIEW_PROFILE",
+		StudentID:      &studentJuan.ID,
+		TargetResource: "StudentProfile",
+		TargetID:       &studentJuan.ID,
+		Metadata:       `{"reason":"Initial safety triage"}`,
+		CreatedAt:      today.AddDate(0, 0, -1),
+	})
+	db.Create(&model.SecurityAuditLog{
+		ActorID:        &adminDemo.ID,
+		ActorEmail:     adminDemo.Email,
 		ActorRole:      "ADMIN",
-		ActionType:     "LOGIN",
-		TargetResource: "Auth",
+		ActionType:     "CSV_IMPORT",
+		TargetResource: "ClassList",
 		IPAddress:      "127.0.0.1",
-		UserAgent:      "Mozilla/5.0",
-		Metadata:       `{"method": "google_oauth"}`,
+		UserAgent:      "SystemSeeder/2.0",
+		Metadata:       `{"scope":"WHOLE_SCHOOL","students_enrolled":6}`,
 		CreatedAt:      today,
 	})
 
-	log.Println("[Seeder] Successfully seeded synthetic dataset for Campus Sentinel!")
+	log.Println("[Seeder] Successfully seeded Option A Grades 7-12 synthetic dataset!")
 }
 
-// EnsureSuperAdmin guarantees that Lerwin Gersaniba (gersanibalerwin@gmail.com) exists as active RoleAdmin.
+func consecutiveSchoolDaysBack(from time.Time, count int) []string {
+	var dates []string
+	cur := from
+	for len(dates) < count {
+		if cur.Weekday() != time.Saturday && cur.Weekday() != time.Sunday {
+			dates = append(dates, cur.Format("2006-01-02"))
+		}
+		cur = cur.AddDate(0, 0, -1)
+	}
+	return dates
+}
+
+// EnsureSuperAdmin guarantees that SUPER_ADMIN_EMAIL exists as active ADMIN without overwriting customized names.
 func EnsureSuperAdmin(db *gorm.DB) {
-	var erwin model.User
-	if err := db.Where("LOWER(email) = LOWER(?)", "gersanibalerwin@gmail.com").First(&erwin).Error; err != nil {
-		erwin = model.User{
-			Email:            "gersanibalerwin@gmail.com",
+	email := GetBootstrapSuperAdminEmail()
+	var admin model.User
+	if err := db.Where("LOWER(email) = ?", email).First(&admin).Error; err != nil {
+		admin = model.User{
+			Email:            email,
 			Role:             model.RoleAdmin,
-			FirstName:        "Lerwin",
-			LastName:         "Gersaniba",
-			AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin",
-			TOTPEnabled:      false,
+			FirstName:        "Super",
+			LastName:         "Administrator",
+			AvatarURL:        "https://api.dicebear.com/7.x/bottts/svg?seed=SuperAdmin",
 			IsActive:         true,
-			ProfileCompleted: true,
+			ProfileCompleted: false,
 		}
-		if err := db.Create(&erwin).Error; err != nil {
-			log.Printf("[Seeder] Error auto-provisioning Super Admin: %v\n", err)
-		} else {
-			log.Println("[Seeder] Super Admin 'gersanibalerwin@gmail.com' successfully provisioned.")
+		if err := db.Create(&admin).Error; err != nil {
+			log.Printf("[Seeder] Failed to provision bootstrap Super Admin %s: %v\n", email, err)
 		}
-	} else {
-		// Update permissions without overwriting any custom name user already set in DB
-		if erwin.Role != model.RoleAdmin || !erwin.IsActive {
-			erwin.Role = model.RoleAdmin
-			erwin.IsActive = true
-			db.Save(&erwin)
-			log.Println("[Seeder] Super Admin 'gersanibalerwin@gmail.com' permissions verified as RoleAdmin & Active.")
-		}
+		return
+	}
+	if admin.Role != model.RoleAdmin || !admin.IsActive {
+		admin.Role = model.RoleAdmin
+		admin.IsActive = true
+		db.Save(&admin)
 	}
 }
 
-// EnsureDefaultSettings seeds default campus customization & system configuration.
+// EnsureDefaultSettings populates runtime SystemSetting defaults idempotently.
 func EnsureDefaultSettings(db *gorm.DB) {
 	defaults := []model.SystemSetting{
 		{Key: "school_name", Value: "University of the Philippines Integrated School", Category: "BRANDING"},
 		{Key: "school_short_name", Value: "UPIS", Category: "BRANDING"},
 		{Key: "system_title", Value: "CAMPUS SENTINEL", Category: "BRANDING"},
-		{Key: "system_tagline", Value: "Academic Behavioral Monitoring & Student Safety System", Category: "BRANDING"},
+		{Key: "system_tagline", Value: "School Behavioral Monitoring & Early Warning System", Category: "BRANDING"},
+		{Key: "board_title", Value: "Kudos Wall", Category: "BRANDING"},
 		{Key: "academic_year", Value: "2026-2027", Category: "ACADEMICS"},
 		{Key: "academic_quarter", Value: "Quarter 2", Category: "ACADEMICS"},
 		{Key: "emergency_campus_security", Value: "(02) 8981-8500 loc. 4000", Category: "EMERGENCY"},
@@ -522,9 +524,24 @@ func EnsureDefaultSettings(db *gorm.DB) {
 		{Key: "emergency_crisis_hotline", Value: "1553 (0917-899-USAP)", Category: "EMERGENCY"},
 		{Key: "guidance_office_location", Value: "Room 204, Administration Bldg.", Category: "CAMPUS"},
 		{Key: "guidance_office_email", Value: "guidance@sentinel.edu", Category: "CAMPUS"},
-		{Key: "alert_absence_threshold", Value: "3", Category: "SAFETY_THRESHOLDS"},
-		{Key: "allow_public_submissions", Value: "true", Category: "SAFETY_THRESHOLDS"},
-		{Key: "super_admin_email", Value: "gersanibalerwin@gmail.com", Category: "SYSTEM"},
+		{Key: "absence_consecutive_threshold", Value: "3", Category: "RISK_RULES"},
+		{Key: "mood_negative_threshold", Value: "3", Category: "RISK_RULES"},
+		{Key: "weight_absence_flag", Value: "25", Category: "RISK_RULES"},
+		{Key: "weight_mood_flag", Value: "20", Category: "RISK_RULES"},
+		{Key: "threshold_low_max", Value: "24", Category: "RISK_RULES"},
+		{Key: "threshold_medium_max", Value: "49", Category: "RISK_RULES"},
+		{Key: "threshold_high_max", Value: "74", Category: "RISK_RULES"},
+		{Key: "enable_student_self_mood", Value: "true", Category: "FEATURES"},
+		{Key: "allow_public_submissions", Value: "false", Category: "FEATURES"},
+		{Key: "convert_flagged_kudos_to_vent", Value: "true", Category: "FEATURES"},
+		{Key: "smtp_alerts_enabled", Value: "false", Category: "FEATURES"},
+		{Key: "maintenance_banner", Value: "", Category: "FEATURES"},
+		{Key: "retention_mood_absence_months", Value: "6", Category: "RETENTION"},
+		{Key: "retention_vent_kudos_months", Value: "6", Category: "RETENTION"},
+		{Key: "retention_concerns_years", Value: "2", Category: "RETENTION"},
+		{Key: "retention_incidents_years", Value: "5", Category: "RETENTION"},
+		{Key: "retention_audit_years", Value: "5", Category: "RETENTION"},
+		{Key: "notice_version", Value: "v1.0-RA10173", Category: "PRIVACY"},
 	}
 
 	for _, d := range defaults {

@@ -60,10 +60,18 @@ services:
     environment:
       - PORT=8080
       - GIN_MODE=release
+      - DEMO_MODE=${DEMO_MODE:-false}
+      - SUPER_ADMIN_EMAIL=${SUPER_ADMIN_EMAIL:-gersanibalerwin@gmail.com}
       - MYSQL_DSN=sentinel_user:sentinel_db_password@tcp(sentinel_db:3306)/campus_sentinel?charset=utf8mb4&parseTime=True&loc=Local
       - REDIS_ADDR=sentinel_redis:6379
-      - JWT_SECRET=campus_sentinel_jwt_secret_production_2026
+      - JWT_SECRET=${JWT_SECRET:-}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - CORS_ALLOWED_ORIGIN=${CORS_ALLOWED_ORIGIN:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-}
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.sentinel-api.rule=Host(`sentinel.philoxenos.dev`) && PathPrefix(`/api`)"

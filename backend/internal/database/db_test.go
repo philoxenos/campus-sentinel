@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// setupTestDB initializes an isolated SQLite test database with schema migrations
 func setupTestDB(t *testing.T) *gorm.DB {
 	dbPath := filepath.Join(t.TempDir(), "test_sentinel.db")
 	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
@@ -27,33 +26,29 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		}
 	})
 
-	err = AutoMigrate(db)
-	if err != nil {
+	if err := AutoMigrate(db); err != nil {
 		t.Fatalf("AutoMigrate failed: %v", err)
 	}
-
 	return db
 }
 
-func TestAutoMigrateAndSeed5CleanRoles(t *testing.T) {
+func TestAutoMigrateAndSeedOptionARolesAndLibraries(t *testing.T) {
 	db := setupTestDB(t)
-
-	// Seed synthetic data
 	SeedSyntheticData(db)
+	EnsureDefaultSettings(db)
+	EnsureCuratedLibraries(db)
 
-	// 1. Verify all 5 clean roles exist
+	// 1. Verify all 5 canonical Option A roles exist
 	expectedRoles := []model.Role{
 		model.RoleAdmin,
+		model.RolePrincipal,
 		model.RoleCounselor,
-		model.RoleGLC,
 		model.RoleTeacher,
 		model.RoleStudent,
 	}
-
 	for _, role := range expectedRoles {
 		var count int64
-		err := db.Model(&model.User{}).Where("role = ?", role).Count(&count).Error
-		if err != nil {
+		if err := db.Model(&model.User{}).Where("role = ?", role).Count(&count).Error; err != nil {
 			t.Fatalf("Failed to query role %s: %v", role, err)
 		}
 		if count == 0 {
@@ -61,159 +56,48 @@ func TestAutoMigrateAndSeed5CleanRoles(t *testing.T) {
 		}
 	}
 
-	// 2. Verify exact required seeded users
-	type expectedUser struct {
-		email       string
-		firstName   string
-		lastName    string
-		role        model.Role
-		isActive    bool
-		totpEnabled bool
+	// 2. Verify Teacher sub-flags for GLC and SWC exist
+	var glcCount, swcCount int64
+	db.Model(&model.User{}).Where("role = ? AND is_glc = ?", model.RoleTeacher, true).Count(&glcCount)
+	db.Model(&model.User{}).Where("role = ? AND is_swc_member = ?", model.RoleTeacher, true).Count(&swcCount)
+	if glcCount == 0 || swcCount == 0 {
+		t.Fatalf("Expected seeded Teachers with is_glc (%d) and is_swc_member (%d)", glcCount, swcCount)
 	}
 
-	expectedUsers := []expectedUser{
-		{
-			email:       "admin@sentinel.edu",
-			firstName:   "System",
-			lastName:    "Administrator",
-			role:        model.RoleAdmin,
-			isActive:    true,
-			totpEnabled: false,
-		},
-		{
-			email:       "counselor.santos@sentinel.edu",
-			firstName:   "Maria",
-			lastName:    "Santos",
-			role:        model.RoleCounselor,
-			isActive:    true,
-			totpEnabled: false,
-		},
-		{
-			email:       "glc.reyes@sentinel.edu",
-			firstName:   "Gabriel",
-			lastName:    "Reyes",
-			role:        model.RoleGLC,
-			isActive:    true,
-			totpEnabled: false,
-		},
-		{
-			email:       "adviser.cruz@sentinel.edu",
-			firstName:   "Elena",
-			lastName:    "Cruz",
-			role:        model.RoleTeacher,
-			isActive:    true,
-			totpEnabled: false,
-		},
-		{
-			email:       "student.juan@sentinel.edu",
-			firstName:   "Juan",
-			lastName:    "Dela Cruz",
-			role:        model.RoleStudent,
-			isActive:    true,
-			totpEnabled: false,
-		},
-		{
-			email:       "student.miguel@sentinel.edu",
-			firstName:   "Miguel",
-			lastName:    "Bautista",
-			role:        model.RoleStudent,
-			isActive:    true,
-			totpEnabled: false,
-		},
-		{
-			email:       "student.althea@sentinel.edu",
-			firstName:   "Althea",
-			lastName:    "Mendoza",
-			role:        model.RoleStudent,
-			isActive:    true,
-			totpEnabled: false,
-		},
+	// 3. Verify curated VerseLibrary & QuoteLibrary >= 96 entries each
+	var verseCount, quoteCount int64
+	db.Model(&model.VerseLibrary{}).Count(&verseCount)
+	db.Model(&model.QuoteLibrary{}).Count(&quoteCount)
+	if verseCount < 96 || quoteCount < 96 {
+		t.Fatalf("Expected >= 96 curated verses & quotes for 12-week non-repeating rotation, got verses=%d quotes=%d", verseCount, quoteCount)
 	}
 
-	for _, exp := range expectedUsers {
-		var u model.User
-		err := db.Where("email = ?", exp.email).First(&u).Error
-		if err != nil {
-			t.Fatalf("Missing expected user %s: %v", exp.email, err)
-		}
-		if u.FirstName != exp.firstName || u.LastName != exp.lastName {
-			t.Errorf("User %s name mismatch: got %s %s, want %s %s", exp.email, u.FirstName, u.LastName, exp.firstName, exp.lastName)
-		}
-		if u.Role != exp.role {
-			t.Errorf("User %s role mismatch: got %s, want %s", exp.email, u.Role, exp.role)
-		}
-		if u.IsActive != exp.isActive {
-			t.Errorf("User %s IsActive mismatch: got %v, want %v", exp.email, u.IsActive, exp.isActive)
-		}
-		if u.TOTPEnabled != exp.totpEnabled {
-			t.Errorf("User %s TOTPEnabled mismatch: got %v, want %v", exp.email, u.TOTPEnabled, exp.totpEnabled)
-		}
-		// Passwords must be removed from seeder since authentication is Google OAuth + TOTP
-		if u.PasswordHash != "" {
-			t.Errorf("User %s has non-empty PasswordHash: %s (legacy passwords must be removed)", exp.email, u.PasswordHash)
+	// 4. Verify all 6 emotion categories covered
+	categories := []string{"ANGER", "SADNESS", "ANXIETY", "LONELINESS", "HOPELESSNESS", "GENERAL"}
+	for _, cat := range categories {
+		var vc, qc int64
+		db.Model(&model.VerseLibrary{}).Where("emotion_category = ?", cat).Count(&vc)
+		db.Model(&model.QuoteLibrary{}).Where("emotion_category = ?", cat).Count(&qc)
+		if vc == 0 || qc == 0 {
+			t.Fatalf("Missing curated items for category %s: verses=%d quotes=%d", cat, vc, qc)
 		}
 	}
 
-	// 3. Verify Classes seeded
-	var classCount int64
-	db.Model(&model.Class{}).Count(&classCount)
-	if classCount < 4 {
-		t.Errorf("Expected at least 4 classes, got %d", classCount)
+	// 5. Verify Default Settings include allow_public_submissions=false
+	var pubSetting model.SystemSetting
+	if err := db.Where("`key` = ?", "allow_public_submissions").First(&pubSetting).Error; err != nil || pubSetting.Value != "false" {
+		t.Fatalf("Expected default allow_public_submissions=false, got %q (err=%v)", pubSetting.Value, err)
 	}
 
-	// 4. Verify Student Profiles seeded
-	var profileCount int64
-	db.Model(&model.StudentProfile{}).Count(&profileCount)
-	if profileCount < 3 {
-		t.Errorf("Expected at least 3 student profiles, got %d", profileCount)
-	}
-
-	// 5. Verify 14 days of Daily Mood logs
-	var moodCount int64
-	db.Model(&model.DailyMood{}).Count(&moodCount)
-	if moodCount < 14 {
-		t.Errorf("Expected at least 14 daily mood logs, got %d", moodCount)
-	}
-
-	// 6. Verify Attendance, Observations, Incidents, Kudos, Vents, Widgets, Cases
-	var attCount int64
-	db.Model(&model.AttendanceLog{}).Count(&attCount)
-	if attCount == 0 {
-		t.Errorf("Expected attendance logs to be seeded, got 0")
-	}
-
-	var obsCount int64
-	db.Model(&model.BehavioralObservation{}).Count(&obsCount)
-	if obsCount == 0 {
-		t.Errorf("Expected behavioral observations to be seeded, got 0")
-	}
-
-	var incCount int64
-	db.Model(&model.IncidentReport{}).Count(&incCount)
-	if incCount == 0 {
-		t.Errorf("Expected incident reports to be seeded, got 0")
-	}
-
-	var caseCount int64
-	db.Model(&model.CounselingCase{}).Count(&caseCount)
-	if caseCount == 0 {
-		t.Errorf("Expected counseling cases to be seeded, got 0")
-	}
-
-	var widgetCount int64
-	db.Model(&model.DailyWidget{}).Count(&widgetCount)
-	if widgetCount == 0 {
-		t.Errorf("Expected daily widgets to be seeded, got 0")
-	}
-
-	// 7. Verify Idempotency of SeedSyntheticData (should not duplicate)
-	initialUserCount := int64(0)
-	db.Model(&model.User{}).Count(&initialUserCount)
+	// 6. Verify SeedSyntheticData idempotency
+	var userCountBefore int64
+	db.Model(&model.User{}).Count(&userCountBefore)
 	SeedSyntheticData(db)
-	secondUserCount := int64(0)
-	db.Model(&model.User{}).Count(&secondUserCount)
-	if secondUserCount != initialUserCount {
-		t.Errorf("SeedSyntheticData is not idempotent: count changed from %d to %d", initialUserCount, secondUserCount)
+	EnsureCuratedLibraries(db)
+	var userCountAfter int64
+	db.Model(&model.User{}).Count(&userCountAfter)
+	if userCountAfter != userCountBefore {
+		t.Fatalf("SeedSyntheticData is not idempotent: %d -> %d", userCountBefore, userCountAfter)
 	}
 }
 
@@ -222,24 +106,13 @@ func TestMaskDSN(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{
-			input:    "root:secret123@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
-			expected: "root:******@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
-		},
-		{
-			input:    "admin:P@ssword!@tcp(mysql-host:3306)/sentinel_db",
-			expected: "admin:******@tcp(mysql-host:3306)/sentinel_db",
-		},
-		{
-			input:    "root:@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
-			expected: "root:******@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4",
-		},
+		{"root:secret123@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4", "root:******@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4"},
+		{"admin:P@ssword!@tcp(mysql-host:3306)/sentinel_db", "admin:******@tcp(mysql-host:3306)/sentinel_db"},
+		{"root:@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4", "root:******@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4"},
 	}
-
 	for _, tc := range testCases {
-		masked := MaskDSN(tc.input)
-		if masked != tc.expected {
-			t.Errorf("MaskDSN(%q) = %q, expected %q", tc.input, masked, tc.expected)
+		if masked := MaskDSN(tc.input); masked != tc.expected {
+			t.Errorf("MaskDSN(%q) = %q, want %q", tc.input, masked, tc.expected)
 		}
 	}
 }

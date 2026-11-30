@@ -1,229 +1,227 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { LogOut, AlertTriangle, Eye, ChevronDown, User as UserIcon, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  LogOut,
+  Shield,
+  Sparkles,
+  User as UserIcon,
+} from 'lucide-react';
+import type { User } from '../types';
 import { CampusLogo } from './CampusLogo';
-import type { User, Role } from '../types';
-import { normalizeRole } from '../types';
+import { useSettings } from '../contexts/SettingsContext';
 
 interface NavbarProps {
-  currentUser: User | null;
-  currentRole: Role;
-  isAdminSession?: boolean;
-  onViewAsRole?: (role: Role) => void;
-  onRoleSwitch?: (roleKey: string) => void;
+  user: User | null;
   onLogout: () => void;
+  onOpenProfile: () => void;
+  onOpenDailyWidget: () => void;
+  onDemoSwitch: (email: string) => void;
   onNavigatePublic: () => void;
-  onOpenEditProfile?: () => void;
+  isPublicRoute?: boolean;
 }
 
-const ROLE_BADGES: Record<Role, { label: string; badgeClass: string }> = {
-  STUDENT: {
-    label: 'Student',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-300 ring-1 ring-emerald-500/20',
-  },
-  TEACHER: {
-    label: 'Teacher',
-    badgeClass: 'bg-blue-50 text-blue-700 border-blue-300 ring-1 ring-blue-500/20',
-  },
-  COUNSELOR: {
-    label: 'Guidance Counselor',
-    badgeClass: 'bg-purple-50 text-purple-700 border-purple-300 ring-1 ring-purple-500/20',
-  },
-  GLC: {
-    label: 'Grade Level Coordinator',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-300 ring-1 ring-amber-500/20',
-  },
-  ADMIN: {
-    label: 'Admin',
-    badgeClass: 'bg-rose-50 text-rose-700 border-rose-300 ring-1 ring-rose-500/20',
-  },
-  PUBLIC: {
-    label: 'Public Guest Portal',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-300 ring-1 ring-slate-400/20',
-  },
-};
+const DEMO_PERSONAS = [
+  { label: 'Admin (Registrar)', email: 'admin@sentinel.edu' },
+  { label: 'Principal (Institutional)', email: 'principal@sentinel.edu' },
+  { label: 'Counselor (Grades 7-8)', email: 'counselor.lim@sentinel.edu' },
+  { label: 'Counselor (Grades 9-10)', email: 'counselor.santos@sentinel.edu' },
+  { label: 'Counselor (Grades 11-12)', email: 'counselor.mendoza@sentinel.edu' },
+  { label: 'Teacher + GLC (G9)', email: 'glc.reyes@sentinel.edu' },
+  { label: 'Teacher + SWC (G9)', email: 'adviser.cruz@sentinel.edu' },
+  { label: 'Teacher + GLC & SWC (G10)', email: 'adviser.delrosario@sentinel.edu' },
+  { label: 'Student (G9)', email: 'student.juan@sentinel.edu' },
+];
 
-const ROLE_TO_DEMO_KEY: Record<Role, string> = {
-  ADMIN: 'admin',
-  COUNSELOR: 'counselor',
-  GLC: 'glc',
-  TEACHER: 'teacher',
-  STUDENT: 'student',
-  PUBLIC: 'public',
-};
-
-export const Navbar: React.FC<NavbarProps> = ({
-  currentUser,
-  currentRole,
-  isAdminSession = false,
-  onViewAsRole,
-  onRoleSwitch,
+export function Navbar({
+  user,
   onLogout,
+  onOpenProfile,
+  onOpenDailyWidget,
+  onDemoSwitch,
   onNavigatePublic,
-  onOpenEditProfile,
-}) => {
-  const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  isPublicRoute = false,
+}: NavbarProps) {
+  const { settings, authConfig } = useSettings();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setProfileDropdownOpen(false);
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
   }, []);
 
-  const canonicalRole = normalizeRole(currentRole);
-  const activeBadge = ROLE_BADGES[canonicalRole] || ROLE_BADGES.PUBLIC;
-
-  // Determine if active user is an administrator or currently viewing in an admin session
-  const isRealAdmin = Boolean(
-    isAdminSession ||
-      currentUser?.role === 'ADMIN' ||
-      (currentUser?.role as string) === 'SUPER_ADMIN' ||
-      currentUser?.email?.toLowerCase() === 'gersanibalerwin@gmail.com'
-  );
-
-  const handleViewAsSelect = (selectedRole: Role) => {
-    if (onViewAsRole) {
-      onViewAsRole(selectedRole);
-    } else if (onRoleSwitch) {
-      onRoleSwitch(ROLE_TO_DEMO_KEY[selectedRole] || 'admin');
+  const roleBadge = () => {
+    if (!user) return null;
+    const extras: string[] = [];
+    if (user.role === 'TEACHER') {
+      if (user.is_glc) extras.push(user.glc_grade_level ? `GLC G${user.glc_grade_level}` : 'GLC');
+      if (user.is_swc_member) extras.push(user.swc_grade_level ? `SWC G${user.swc_grade_level}` : 'SWC');
     }
+    if (user.role === 'COUNSELOR' && user.assigned_grade_start && user.assigned_grade_end) {
+      extras.push(`G${user.assigned_grade_start}–${user.assigned_grade_end}`);
+    }
+    const suffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : '';
+    const palette: Record<string, string> = {
+      STUDENT: 'bg-sky-50 text-sky-700 border-sky-200',
+      TEACHER: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      COUNSELOR: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+      PRINCIPAL: 'bg-amber-50 text-amber-800 border-amber-200',
+      ADMIN: 'bg-rose-50 text-rose-700 border-rose-200',
+    };
+    return (
+      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${palette[user.role] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+        {user.role}
+        {suffix}
+      </span>
+    );
   };
 
   return (
-    <header className="sticky top-0 z-50 bg-white border-b border-slate-200/90 shadow-xs">
-      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6">
-        <div className="flex justify-between h-16 items-center gap-2">
-          {/* Logo & Title */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 min-w-0">
-            <CampusLogo className="w-9 h-9 sm:w-11 sm:h-11 shrink-0 drop-shadow-sm" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap">
-                <span className="font-extrabold text-sm sm:text-lg text-slate-900 tracking-tight whitespace-nowrap">
-                  CAMPUS SENTINEL
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
+      {settings.maintenance_banner && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 text-xs font-medium text-amber-900 text-center">
+          {settings.maintenance_banner}
+        </div>
+      )}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <CampusLogo size={38} className="shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-bold text-slate-900 tracking-tight text-base truncate">
+                {settings.system_title || 'CAMPUS SENTINEL'}
+              </span>
+              {settings.school_short_name && (
+                <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                  {settings.school_short_name} · {settings.academic_year || '2026-2027'}
                 </span>
-                <span
-                  className={`text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${activeBadge.badgeClass}`}
-                >
-                  {activeBadge.label}
-                </span>
-              </div>
-              <p className="hidden min-[420px]:block text-[10px] sm:text-[11px] text-slate-500 font-medium truncate max-w-[220px] sm:max-w-none">
-                Academic Behavioral Monitoring &amp; Student Safety
-              </p>
+              )}
+              {roleBadge()}
             </div>
+            <p className="text-xs text-slate-500 truncate hidden md:block">
+              {settings.system_tagline || 'School Behavioral Monitoring & Early Warning System'}
+            </p>
           </div>
+        </div>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Admin "View As" Selector: Visible ONLY to logged-in Admins */}
-            {isRealAdmin && (
-              <div className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg px-2 sm:px-2.5 py-1 text-xs transition shrink-0">
-                <Eye className="w-3.5 h-3.5 text-indigo-600 shrink-0 hidden xs:inline" />
-                <span className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider shrink-0">
-                  View As:
-                </span>
-                <select
-                  value={canonicalRole}
-                  onChange={(e) => handleViewAsSelect(e.target.value as Role)}
-                  className="bg-transparent font-semibold text-xs text-slate-800 focus:outline-hidden cursor-pointer"
-                  aria-label="Admin View As Perspective"
-                >
-                  <option value="ADMIN">Admin</option>
-                  <option value="COUNSELOR">Guidance Counselor</option>
-                  <option value="GLC">Grade Level Coord (GLC)</option>
-                  <option value="TEACHER">Teacher</option>
-                  <option value="STUDENT">Student</option>
-                </select>
-              </div>
-            )}
+        <div className="flex items-center gap-2.5">
+          {user && authConfig.demo_mode && user.role === 'ADMIN' && (
+            <div className="hidden lg:flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+              <Shield className="w-3.5 h-3.5 text-amber-700" />
+              <select
+                aria-label="Sandbox Persona Switcher"
+                value={user.email}
+                onChange={(e) => onDemoSwitch(e.target.value)}
+                className="bg-transparent text-xs font-medium text-amber-900 focus:outline-none cursor-pointer"
+              >
+                <option value={user.email}>Switch Sandbox Role...</option>
+                {DEMO_PERSONAS.map((p) => (
+                  <option key={p.email} value={p.email}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
-            {/* Public report shortcut button (Desktop/Tablet) */}
+          {user && (
             <button
-              onClick={onNavigatePublic}
-              className="hidden lg:flex items-center gap-1.5 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1.5 rounded-lg transition shrink-0"
-              title="Open Public Incident Form"
+              type="button"
+              onClick={onOpenDailyWidget}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold transition-colors cursor-pointer"
+              title="Open Daily Verse & Word of the Day"
             >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>Public Report</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Daily Reflection</span>
             </button>
+          )}
 
-            {/* User Profile Dropdown */}
-            {currentUser && (
-              <div className="relative pl-2 sm:pl-3 border-l border-slate-200 shrink-0" ref={dropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-                  className="flex items-center gap-2 p-1 sm:p-1.5 rounded-xl hover:bg-slate-100 transition cursor-pointer text-left"
-                >
-                  <img
-                    src={
-                      currentUser.avatar_url ||
-                      `https://api.dicebear.com/7.x/avataaars/svg?seed=${currentUser.first_name}`
-                    }
-                    alt={currentUser.first_name}
-                    className="w-8 h-8 rounded-full border border-slate-300 bg-slate-100 shrink-0 object-cover"
-                  />
-                  <div className="hidden md:block text-left max-w-[130px] truncate">
-                    <div className="text-xs font-semibold text-slate-800 leading-tight truncate">
-                      {currentUser.first_name} {currentUser.last_name}
-                    </div>
-                    <div className="text-[10px] text-slate-500 truncate">{currentUser.email}</div>
+          {!isPublicRoute && (
+            <button
+              type="button"
+              onClick={onNavigatePublic}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 text-amber-800 hover:bg-amber-100 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Safety & Hotlines</span>
+            </button>
+          )}
+
+          {user && (
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                className="flex items-center gap-2 pl-2 pr-2.5 py-1 rounded-full border border-slate-200 hover:border-slate-300 bg-white transition-colors cursor-pointer"
+              >
+                <img
+                  src={user.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(user.first_name || 'User')}`}
+                  alt={`${user.first_name} ${user.last_name}`}
+                  className="w-7 h-7 rounded-full object-cover bg-slate-100"
+                />
+                <div className="hidden md:block text-left leading-tight">
+                  <div className="text-xs font-semibold text-slate-800">
+                    {user.first_name} {user.last_name}
                   </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                </button>
+                  <div className="text-[10px] text-slate-500 max-w-[140px] truncate">{user.email}</div>
+                </div>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
 
-                {/* Dropdown Menu */}
-                {profileDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="px-4 py-2.5 border-b border-slate-100">
-                      <p className="text-xs font-bold text-slate-900 truncate">
-                        {currentUser.first_name} {currentUser.last_name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 truncate font-mono">{currentUser.email}</p>
-                      <div className="pt-1.5 flex items-center gap-1">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100 flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3" />
-                          <span>{isRealAdmin ? 'Super Administrator' : currentUser.role}</span>
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="py-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProfileDropdownOpen(false);
-                          if (onOpenEditProfile) onOpenEditProfile();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-indigo-600 transition cursor-pointer"
-                      >
-                        <UserIcon className="w-4 h-4 text-slate-400" />
-                        <span>Edit Profile</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProfileDropdownOpen(false);
-                          onLogout();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer border-t border-slate-50"
-                      >
-                        <LogOut className="w-4 h-4 text-rose-500" />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
+              {menuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-xl bg-white shadow-lg border border-slate-200 py-1.5 z-50">
+                  <div className="px-3 py-2 border-b border-slate-100">
+                    <p className="text-xs font-semibold text-slate-900 truncate">
+                      {user.first_name} {user.last_name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenProfile();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <UserIcon className="w-3.5 h-3.5 text-slate-500" />
+                    Edit Profile & Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenDailyWidget();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                    Daily Verse & Word
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </header>
   );
-};
+}
