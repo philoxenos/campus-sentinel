@@ -329,9 +329,9 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
       {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+      <div className="relative overflow-hidden rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-white via-indigo-50/60 to-violet-50/50 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-lg font-bold text-slate-900">Guidance Counselor Clinical Workspace</h1>
@@ -826,27 +826,45 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
 
       {/* CLINICAL AUDIT LOG */}
       {tab === 'AUDIT' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-          <h2 className="text-sm font-bold text-slate-900">Clinical Accountability &amp; Case Handoff Trail (PMP 6.10)</h2>
-          <div className="overflow-x-auto max-h-[500px]">
-            <table className="w-full text-xs">
-              <thead className="text-slate-500 border-b border-slate-200">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm animate-fade-slide">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Clinical Accountability &amp; Case Handoff Trail (PMP 6.10)</h2>
+              <p className="text-xs text-slate-500">Immutable record of counselor case reviews, escalations, and yearly transitions.</p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold tabular-nums">
+              {auditLogs.length} entries
+            </span>
+          </div>
+          <div className="overflow-x-auto max-h-[540px] rounded-xl border border-slate-200">
+            <table className="w-full text-xs border-collapse">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
                 <tr>
-                  <th className="py-2 text-left">Timestamp</th>
-                  <th className="py-2 text-left">Actor</th>
-                  <th className="py-2 text-left">Action</th>
-                  <th className="py-2 text-left">Resource</th>
-                  <th className="py-2 text-left">Details</th>
+                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Timestamp</th>
+                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Actor</th>
+                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Action</th>
+                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Resource</th>
+                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px]">Metadata / Context</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {auditLogs.map((l) => (
-                  <tr key={l.id}>
-                    <td className="py-2 font-mono text-[11px] text-slate-500">{new Date(l.created_at).toLocaleString()}</td>
-                    <td className="py-2 font-medium text-slate-800">{l.actor_email}</td>
-                    <td className="py-2 font-bold text-indigo-700">{l.action_type}</td>
-                    <td className="py-2">{l.target_resource}</td>
-                    <td className="py-2 font-mono text-[11px] text-slate-500">{l.metadata}</td>
+                  <tr key={l.id} className="hover:bg-indigo-50/30 transition-colors">
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                      {new Date(l.created_at).toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">{l.actor_email}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {l.action_type}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-700 whitespace-nowrap">{l.target_resource}</td>
+                    <td className="px-4 py-3">
+                      <code className="inline-block max-w-md break-all font-mono text-[11px] text-slate-600 bg-slate-100/80 px-2 py-1 rounded-md">
+                        {l.metadata || '—'}
+                      </code>
+                    </td>
                   </tr>
                 ))}
               </tbody>

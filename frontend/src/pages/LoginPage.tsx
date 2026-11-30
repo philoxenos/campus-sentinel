@@ -121,9 +121,11 @@ export function LoginPage({ onLoginSuccess, onNavigatePublic, onError }: LoginPa
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-50/40 flex flex-col justify-center items-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-        <div className="px-6 py-7 bg-slate-900 text-white text-center space-y-2">
+    <div className="min-h-screen relative overflow-hidden bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 flex flex-col justify-center items-center p-4 sm:p-8">
+      <div className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full bg-indigo-500/20 blur-3xl animate-float-slow" />
+      <div className="pointer-events-none absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-sky-500/20 blur-3xl animate-float-slow" />
+      <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-white/20 overflow-hidden animate-fade-slide">
+        <div className="px-6 py-7 bg-gradient-to-r from-indigo-950 via-indigo-900 to-blue-900 text-white text-center space-y-2 border-b border-indigo-800/40">
           <div className="flex justify-center">
             <CampusLogo size={54} />
           </div>
@@ -267,7 +269,7 @@ export function LoginPage({ onLoginSuccess, onNavigatePublic, onError }: LoginPa
         </div>
       </div>
 
-      <p className="mt-5 text-[11px] text-slate-500 text-center max-w-md">
+      <p className="relative z-10 mt-6 text-[11px] text-indigo-200/80 text-center max-w-md">
         Protected under RA 10173 (Philippine Data Privacy Act of 2012). Campus Sentinel is a decision-support platform
         operating under strict role-based isolation.
       </p>

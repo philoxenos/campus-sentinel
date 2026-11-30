@@ -133,21 +133,21 @@ func MigrateLegacyData(db *gorm.DB) error {
 		}
 	}
 
-	// 2. Backfill ConsentRecords for any existing StudentProfile lacking one
-	var profiles []model.StudentProfile
-	if err := db.Find(&profiles).Error; err == nil {
-		for _, p := range profiles {
+	// 2. Backfill ConsentRecords for any existing STUDENT user lacking one (including accounts without StudentProfile)
+	var studentUsers []model.User
+	if err := db.Preload("StudentProfile").Where("role = ?", model.RoleStudent).Find(&studentUsers).Error; err == nil {
+		for _, su := range studentUsers {
 			var existing model.ConsentRecord
-			if err := db.Where("student_id = ?", p.UserID).First(&existing).Error; err != nil {
+			if err := db.Where("student_id = ?", su.ID).First(&existing).Error; err != nil {
 				status := "PENDING"
 				var dateGiven *time.Time
-				if p.ParentConsentGiven {
+				if su.StudentProfile != nil && su.StudentProfile.ParentConsentGiven {
 					status = "GIVEN"
 					now := time.Now()
 					dateGiven = &now
 				}
 				db.Create(&model.ConsentRecord{
-					StudentID:     p.UserID,
+					StudentID:     su.ID,
 					Status:        status,
 					GivenBy:       "Parent/Guardian on file",
 					Relationship:  "Parent/Guardian",
@@ -156,6 +156,13 @@ func MigrateLegacyData(db *gorm.DB) error {
 					StudentAssent: status == "GIVEN",
 				})
 			}
+		}
+	}
+
+	// Backfill initial EnrollmentHistory for profiles lacking one
+	var profiles []model.StudentProfile
+	if err := db.Find(&profiles).Error; err == nil {
+		for _, p := range profiles {
 
 			// Backfill initial EnrollmentHistory if absent
 			var histCount int64

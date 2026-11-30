@@ -40,9 +40,9 @@ export function PrivacyGateModal({
   };
 
   return (
-    <div className="min-h-[75vh] flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
-        <div className="px-6 py-5 bg-slate-900 text-white flex items-center gap-3">
+    <div className="min-h-[82vh] flex items-center justify-center p-4 animate-fade-slide">
+      <div className="w-full max-w-xl rounded-2xl bg-white/95 backdrop-blur-sm border border-indigo-100 shadow-2xl overflow-hidden">
+        <div className="px-6 py-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-indigo-900 text-white flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-white/10">
             {status === 'GIVEN' ? <ShieldCheck className="w-6 h-6 text-emerald-300" /> : <Lock className="w-6 h-6 text-amber-300" />}
           </div>

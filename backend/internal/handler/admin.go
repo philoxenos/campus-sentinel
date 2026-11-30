@@ -69,26 +69,30 @@ func CreateAdminUser(c *gin.Context) {
 		return
 	}
 
-	if u.Role == model.RoleStudent && req.ClassID != nil && *req.ClassID > 0 {
-		idNum := strings.TrimSpace(req.StudentIDNumber)
-		if idNum == "" {
-			idNum = generateCode("STU")
-		}
-		var cls model.Class
-		if err := database.DB.First(&cls, *req.ClassID).Error; err == nil {
-			database.DB.Create(&model.StudentProfile{
-				UserID:              u.ID,
-				StudentIDNumber:     idNum,
-				ClassID:             cls.ID,
-				LifecycleStatus:     "ACTIVE",
-				AssignedCounselorID: findCounselorForGrade(cls.GradeLevel),
-			})
-			database.DB.Create(&model.ConsentRecord{
-				StudentID:     u.ID,
-				Status:        "PENDING",
-				NoticeVersion: database.GetSetting(database.DB, "notice_version", "v1.0-RA10173"),
-			})
-			database.DB.Create(&model.RiskEvaluation{StudentID: u.ID, RiskLevel: "LOW", BreakdownJSON: `{"triggers":[]}`, LastEvaluatedAt: time.Now()})
+	if u.Role == model.RoleStudent {
+		dbNotice := database.GetSetting(database.DB, "notice_version", "v1.0-RA10173")
+		database.DB.Create(&model.ConsentRecord{
+			StudentID:     u.ID,
+			Status:        "PENDING",
+			NoticeVersion: dbNotice,
+		})
+		database.DB.Create(&model.RiskEvaluation{StudentID: u.ID, RiskLevel: "LOW", BreakdownJSON: `{"triggers":[]}`, LastEvaluatedAt: time.Now()})
+
+		if req.ClassID != nil && *req.ClassID > 0 {
+			idNum := strings.TrimSpace(req.StudentIDNumber)
+			if idNum == "" {
+				idNum = generateCode("STU")
+			}
+			var cls model.Class
+			if err := database.DB.First(&cls, *req.ClassID).Error; err == nil {
+				database.DB.Create(&model.StudentProfile{
+					UserID:              u.ID,
+					StudentIDNumber:     idNum,
+					ClassID:             cls.ID,
+					LifecycleStatus:     "ACTIVE",
+					AssignedCounselorID: findCounselorForGrade(cls.GradeLevel),
+				})
+			}
 		}
 	}
 
@@ -165,6 +169,16 @@ func UpdateAdminUserRoleFlags(c *gin.Context) {
 	}
 
 	database.DB.Save(&target)
+	if target.Role == model.RoleStudent {
+		var existingRec model.ConsentRecord
+		if err := database.DB.Where("student_id = ?", target.ID).First(&existingRec).Error; err != nil {
+			database.DB.Create(&model.ConsentRecord{
+				StudentID:     target.ID,
+				Status:        "PENDING",
+				NoticeVersion: database.GetSetting(database.DB, "notice_version", "v1.0-RA10173"),
+			})
+		}
+	}
 	middleware.LogSecurityAudit(c, "ADMIN_UPDATE_ROLE_FLAGS", "User", &target.ID, fmt.Sprintf(`{"role":"%s","is_glc":%t,"is_swc":%t}`, target.Role, target.IsGLC, target.IsSWCMember))
 	c.JSON(http.StatusOK, gin.H{"user": target})
 }
@@ -217,9 +231,40 @@ func ResetAdminUserMFA(c *gin.Context) {
 }
 
 func ListAdminConsents(c *gin.Context) {
-	var profiles []model.StudentProfile
-	database.DB.Preload("User.ConsentRecord").Preload("Class").Order("student_id_number asc").Find(&profiles)
-	c.JSON(http.StatusOK, gin.H{"students": profiles})
+	var studentUsers []model.User
+	database.DB.
+		Preload("StudentProfile.Class").
+		Preload("ConsentRecord").
+		Where("role = ?", model.RoleStudent).
+		Order("last_name asc, first_name asc").
+		Find(&studentUsers)
+
+	out := make([]model.StudentProfile, 0, len(studentUsers))
+	for i := range studentUsers {
+		u := studentUsers[i]
+		if u.ConsentRecord == nil {
+			u.ConsentRecord = &model.ConsentRecord{
+				StudentID: u.ID,
+				Status:    "PENDING",
+			}
+		}
+		if u.StudentProfile != nil {
+			sp := *u.StudentProfile
+			sp.User = &u
+			out = append(out, sp)
+		} else {
+			out = append(out, model.StudentProfile{
+				ID:                 0,
+				UserID:             u.ID,
+				User:               &u,
+				StudentIDNumber:    "UNASSIGNED",
+				ClassID:            0,
+				ParentConsentGiven: u.ConsentRecord.Status == "GIVEN",
+				LifecycleStatus:    "ACTIVE",
+			})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"students": out})
 }
 
 func UpdateAdminConsent(c *gin.Context) {
@@ -235,10 +280,12 @@ func UpdateAdminConsent(c *gin.Context) {
 	}
 
 	var req struct {
-		Status        string `json:"status" binding:"required"` // PENDING, GIVEN, WITHDRAWN
-		GivenBy       string `json:"given_by"`
-		Relationship  string `json:"relationship"`
-		NoticeVersion string `json:"notice_version"`
+		Status          string `json:"status" binding:"required"` // PENDING, GIVEN, WITHDRAWN
+		GivenBy         string `json:"given_by"`
+		Relationship    string `json:"relationship"`
+		NoticeVersion   string `json:"notice_version"`
+		ClassID         *uint  `json:"class_id"`
+		StudentIDNumber string `json:"student_id_number"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Status is required"})
@@ -249,6 +296,36 @@ func UpdateAdminConsent(c *gin.Context) {
 	if status != "PENDING" && status != "GIVEN" && status != "WITHDRAWN" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Status must be PENDING, GIVEN, or WITHDRAWN"})
 		return
+	}
+
+	// Allow assigning or updating StudentProfile Class cleanly from Consent Registry
+	if req.ClassID != nil && *req.ClassID > 0 {
+		var cls model.Class
+		if err := database.DB.First(&cls, *req.ClassID).Error; err == nil {
+			if student.StudentProfile == nil {
+				idNum := strings.TrimSpace(req.StudentIDNumber)
+				if idNum == "" {
+					idNum = generateCode("STU")
+				}
+				sp := model.StudentProfile{
+					UserID:              student.ID,
+					StudentIDNumber:     idNum,
+					ClassID:             cls.ID,
+					ParentConsentGiven:  status == "GIVEN",
+					LifecycleStatus:     "ACTIVE",
+					AssignedCounselorID: findCounselorForGrade(cls.GradeLevel),
+				}
+				database.DB.Create(&sp)
+				student.StudentProfile = &sp
+			} else {
+				student.StudentProfile.ClassID = cls.ID
+				student.StudentProfile.AssignedCounselorID = findCounselorForGrade(cls.GradeLevel)
+				if idNum := strings.TrimSpace(req.StudentIDNumber); idNum != "" && idNum != "UNASSIGNED" {
+					student.StudentProfile.StudentIDNumber = idNum
+				}
+				database.DB.Save(student.StudentProfile)
+			}
+		}
 	}
 
 	now := time.Now()
@@ -378,8 +455,8 @@ type csvStudentRow struct {
 func parseStudentCSV(content string) ([]csvStudentRow, []string) {
 	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(content, "\xEF\xBB\xBF")))
 	r.TrimLeadingSpace = true
-	var rows []csvStudentRow
-	var errs []string
+	rows := []csvStudentRow{}
+	errs := []string{}
 	lineNum := 0
 
 	for {
@@ -422,6 +499,10 @@ func parseStudentCSV(content string) ([]csvStudentRow, []string) {
 }
 
 func computeCSVDiff(rows []csvStudentRow, scope string, targetGrade int) (newRows, promoted, unchanged []csvStudentRow, missing []gin.H) {
+	newRows = []csvStudentRow{}
+	promoted = []csvStudentRow{}
+	unchanged = []csvStudentRow{}
+	missing = []gin.H{}
 	var existing []model.StudentProfile
 	database.DB.Preload("User").Preload("Class").Where("lifecycle_status = ?", "ACTIVE").Find(&existing)
 

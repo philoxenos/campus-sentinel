@@ -222,9 +222,9 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
       {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
+      <div className="relative overflow-hidden rounded-2xl border border-sky-200/80 bg-gradient-to-r from-white via-sky-50/60 to-indigo-50/70 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
         <div>
           <h1 className="text-lg font-bold text-slate-900">
             Student Wellness &amp; Safe Community Hub
@@ -250,11 +250,10 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${active
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 {item.label}
@@ -387,11 +386,10 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
                     return (
                       <div key={entry.id} className={`flex ${isSelf ? 'justify-end' : 'justify-start'}`}>
                         <div
-                          className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm ${
-                            isSelf
-                              ? 'bg-indigo-600 text-white rounded-br-xs'
-                              : 'bg-emerald-50 border border-emerald-200 text-slate-800 rounded-bl-xs'
-                          }`}
+                          className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm ${isSelf
+                            ? 'bg-indigo-600 text-white rounded-br-xs'
+                            : 'bg-emerald-50 border border-emerald-200 text-slate-800 rounded-bl-xs'
+                            }`}
                         >
                           {!isSelf && (
                             <div className="text-[10px] font-bold text-emerald-700 mb-0.5">Guidance Counselor Reply</div>
@@ -447,11 +445,10 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
                       key={opt.id}
                       type="button"
                       onClick={() => void handlePreferenceChange(opt.id)}
-                      className={`px-2.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                        (ventThread?.comfort_preference || 'NONE') === opt.id
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                      }`}
+                      className={`px-2.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${(ventThread?.comfort_preference || 'NONE') === opt.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -598,11 +595,10 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
                   key={m.score}
                   type="button"
                   onClick={() => setMoodScore(m.score)}
-                  className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
-                    moodScore === m.score
-                      ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/20'
-                      : 'border-slate-200 hover:bg-slate-50'
-                  }`}
+                  className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${moodScore === m.score
+                    ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/20'
+                    : 'border-slate-200 hover:bg-slate-50'
+                    }`}
                 >
                   <div className="text-xl">{m.emoji}</div>
                   <div className="text-[10px] font-semibold text-slate-700 mt-1">{m.label}</div>

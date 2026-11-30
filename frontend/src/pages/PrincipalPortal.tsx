@@ -68,9 +68,9 @@ export function PrincipalPortal({ onSuccess, onError }: PrincipalPortalProps) {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
       {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+      <div className="relative overflow-hidden rounded-2xl border border-amber-200/80 bg-gradient-to-r from-white via-amber-50/50 to-slate-50 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-lg font-bold text-slate-900">Office of the Principal — Institutional Oversight</h1>

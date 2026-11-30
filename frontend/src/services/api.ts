@@ -374,7 +374,17 @@ export const api = {
       request<{ user: User }>(`/admin/users/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active }) }),
     resetUserMFA: (id: number) => request<{ user: User }>(`/admin/users/${id}/reset-mfa`, { method: 'POST' }),
     getConsents: () => request<{ students: StudentProfile[] }>('/admin/consents'),
-    updateConsent: (studentId: number, payload: { status: string; given_by: string; relationship: string; notice_version?: string }) =>
+    updateConsent: (
+      studentId: number,
+      payload: {
+        status: string;
+        given_by: string;
+        relationship: string;
+        notice_version?: string;
+        class_id?: number | null;
+        student_id_number?: string;
+      }
+    ) =>
       request<{ consent_record: ConsentRecord; student_active: boolean }>(`/admin/consents/${studentId}`, {
         method: 'PUT',
         body: JSON.stringify(payload),

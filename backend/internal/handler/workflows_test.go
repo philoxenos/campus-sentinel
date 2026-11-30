@@ -364,3 +364,81 @@ func TestCSVImportPromotionHandoffGraduationAndRetention(t *testing.T) {
 		t.Fatalf("retention must protect open counseling cases!")
 	}
 }
+
+func TestOrphanStudentConsentRegistryAndNonNullCSVPreview(t *testing.T) {
+	r, db := setupHandlerTestRouter(t, nil)
+	adminTok, _ := makeJWT(t, db, "admin@sentinel.edu")
+
+	// Provision a STUDENT user WITHOUT class_id (like legacy Yankies Pares)
+	orphanBody, _ := json.Marshal(map[string]interface{}{
+		"email":      "yankiespares@gmail.com",
+		"first_name": "Yankies",
+		"last_name":  "Pares",
+		"role":       "STUDENT",
+	})
+	reqCr := httptest.NewRequest(http.MethodPost, "/api/admin/users", bytes.NewReader(orphanBody))
+	reqCr.Header.Set("Authorization", "Bearer "+adminTok)
+	reqCr.Header.Set("Content-Type", "application/json")
+	wCr := httptest.NewRecorder()
+	r.ServeHTTP(wCr, reqCr)
+	if wCr.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating student without class, got %d (%s)", wCr.Code, wCr.Body.String())
+	}
+
+	var crResp struct {
+		User model.User `json:"user"`
+	}
+	_ = json.Unmarshal(wCr.Body.Bytes(), &crResp)
+
+	// 1. Orphan student MUST appear in GET /api/admin/consents
+	reqList := httptest.NewRequest(http.MethodGet, "/api/admin/consents", nil)
+	reqList.Header.Set("Authorization", "Bearer "+adminTok)
+	wList := httptest.NewRecorder()
+	r.ServeHTTP(wList, reqList)
+	if wList.Code != http.StatusOK || !strings.Contains(wList.Body.String(), "yankiespares@gmail.com") {
+		t.Fatalf("expected orphan student in Consent Registry, got %d (%s)", wList.Code, wList.Body.String())
+	}
+
+	// 2. Admin can approve consent & optionally link a class_id cleanly
+	var cls model.Class
+	db.Where("grade_level = ?", 9).First(&cls)
+	updBody, _ := json.Marshal(map[string]interface{}{
+		"status":       "GIVEN",
+		"given_by":     "Parent Pares",
+		"relationship": "Mother",
+		"class_id":     cls.ID,
+	})
+	reqUpd := httptest.NewRequest(http.MethodPut, "/api/admin/consents/"+uintToStr(crResp.User.ID), bytes.NewReader(updBody))
+	reqUpd.Header.Set("Authorization", "Bearer "+adminTok)
+	reqUpd.Header.Set("Content-Type", "application/json")
+	wUpd := httptest.NewRecorder()
+	r.ServeHTTP(wUpd, reqUpd)
+	if wUpd.Code != http.StatusOK {
+		t.Fatalf("expected 200 updating orphan student consent & class, got %d (%s)", wUpd.Code, wUpd.Body.String())
+	}
+
+	var refreshed model.User
+	db.Preload("ConsentRecord").Preload("StudentProfile").First(&refreshed, crResp.User.ID)
+	if refreshed.ConsentRecord == nil || refreshed.ConsentRecord.Status != "GIVEN" || refreshed.StudentProfile == nil {
+		t.Fatalf("expected ConsentRecord=GIVEN and StudentProfile assigned, got %+v", refreshed)
+	}
+
+	// 3. CSV Preview must return JSON arrays ([]) instead of null when slices are empty
+	prevBody, _ := json.Marshal(map[string]interface{}{
+		"scope":        "SPECIFIC_GRADE",
+		"target_grade": 12,
+		"csv_content":  "student_id_number,email,first_name,last_name,grade_level,section_name,adviser_email\nUPIS-999,test12@sentinel.edu,Test,User,12,STEM A,",
+	})
+	reqPrev := httptest.NewRequest(http.MethodPost, "/api/admin/students/import-preview", bytes.NewReader(prevBody))
+	reqPrev.Header.Set("Authorization", "Bearer "+adminTok)
+	reqPrev.Header.Set("Content-Type", "application/json")
+	wPrev := httptest.NewRecorder()
+	r.ServeHTTP(wPrev, reqPrev)
+	if wPrev.Code != http.StatusOK {
+		t.Fatalf("expected 200 CSV preview, got %d", wPrev.Code)
+	}
+	if strings.Contains(wPrev.Body.String(), ":null") {
+		t.Fatalf("CSV preview returned null slice in JSON (causes React white-screen crash): %s", wPrev.Body.String())
+	}
+}
+

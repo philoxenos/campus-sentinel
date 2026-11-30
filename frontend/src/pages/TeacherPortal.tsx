@@ -281,9 +281,9 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
       {/* Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+      <div className="relative overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-white via-emerald-50/50 to-teal-50/40 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
         <div>
           <h1 className="text-lg font-bold text-slate-900">Faculty &amp; Advisory Workbench</h1>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -307,9 +307,8 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                  active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 {item.label}
@@ -413,11 +412,10 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
                         <td className="py-2">G{s.grade_level} {s.section_name}</td>
                         <td className="py-2">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              s.consent_status === 'GIVEN'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-amber-50 text-amber-800'
-                            }`}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${s.consent_status === 'GIVEN'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-800'
+                              }`}
                           >
                             {s.consent_status} {s.student_assent ? '· Assent ✓' : ''}
                           </span>
@@ -489,9 +487,8 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
                     key={m}
                     type="button"
                     onClick={() => setMoodSelected(m)}
-                    className={`py-2 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                      moodSelected === m ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
+                    className={`py-2 rounded-lg text-[11px] font-bold border cursor-pointer ${moodSelected === m ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
                   >
                     {m}
                   </button>

@@ -7,13 +7,55 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
+    background:
+      radial-gradient(1100px circle at 8% -5%, rgba(99, 102, 241, 0.09), transparent 55%),
+      radial-gradient(900px circle at 92% 4%, rgba(14, 165, 233, 0.08), transparent 50%),
+      radial-gradient(800px circle at 50% 100%, rgba(16, 185, 129, 0.05), transparent 60%),
+      #f4f7fb;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-fade-slide {
+  animation: fadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-float-slow {
+  animation: floatSlow 6s ease-in-out infinite;
 }
