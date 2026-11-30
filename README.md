@@ -1,385 +1,86 @@
-# Campus Sentinel
-**Academic Behavioral Monitoring & Student Safety Early Warning System**  
-*MSIT Group 10 | Target Client: UPIS Guidance Office & Student Well-Being Committee (Grades 7–12)*
+# Campus Sentinel — Academic Behavioral Monitoring & Student Welfare Platform
 
-[![Backend Tests](https://img.shields.io/badge/backend%20tests-100%25%20passing-brightgreen.svg)](https://github.com)
-[![Frontend Build](https://img.shields.io/badge/frontend%20build-passing-brightgreen.svg)](https://github.com)
-[![Docker](https://img.shields.io/badge/docker-portainer%20%7C%20traefik-blue.svg)](https://github.com)
-[![Security](https://img.shields.io/badge/auth-Google%20OAuth%20%2B%20TOTP%20MFA-orange.svg)](https://github.com)
-[![Compliance](https://img.shields.io/badge/compliance-RA%2010173%20Data%20Privacy-purple.svg)](https://github.com)
+Campus Sentinel is a decision-support ("Detect & Flag, Not Decide & Act") behavioral monitoring, wellness journaling, formal disciplinary workflow, and RA 10173 compliance platform engineered for **Grades 7–12** secondary schools (**UPIS**).
 
 ---
 
-## 🏛️ System Overview
+## Option A Role Architecture & Security Isolation
 
-Campus Sentinel is a production-grade academic behavioral monitoring and early warning platform engineered for secondary schools (Grades 7–12). It replaces disjointed paper logs and siloed observations with a centralized, data-privacy-compliant hub that correlates daily mood check-ins, attendance spikes, and teacher observations to proactively identify at-risk students before crises develop.
+Campus Sentinel enforces **5 canonical roles** plus Teacher escalation flags with strict least-privilege separation at every API route and UI module:
 
-### Production Stack Architecture
-* **Frontend Web Client:** React 19, TypeScript, Tailwind CSS, Vite, Lucide Icons, served via Nginx on Alpine Linux.
-* **Backend API Engine:** Go 1.22+, Gin Web Framework, GORM ORM.
-* **Database Layer:** MySQL 8.0 (with automated schema migration and resilient zero-friction local SQLite fallback).
-* **Caching & MFA Store:** Redis 7 (Alpine) for temporary single-use MFA session tickets and cache optimization.
-* **Edge Proxy & Ingress:** Traefik v2/v3 with automatic Let's Encrypt TLS certificate provisioning.
-* **Container Orchestration:** Docker Compose & Portainer Stack deployment.
-* **Authentication & Identity:** Zero-password policy. Federated Google OAuth2 Identity + RFC 6238 Time-Based One-Time Password (TOTP) MFA via Google Authenticator.
+1. **Student (`STUDENT`)**:
+   - Protected by **RA 10173 Parental Consent & Student Assent Gate** (`PENDING` / `GIVEN` / `WITHDRAWN`) plus first-use privacy disclosures.
+   - **Kudos Wall**: Anonymous peer encouragement feed with silent conversion of distress/harmful text directly to the Guidance Counselor Vent Inbox without shaming the student.
+   - **Private Vent Space**: Confidential 1-on-1 journal with their assigned Grade-Pair Guidance Counselor (`ComfortPreference` defaults to `NONE`; opt-in `BIBLE_VERSE` WEB, `GENERAL_QUOTE`, or `MINDFULNESS` with `"Show Another"` cycling). Never used as grounds for disciplinary action.
+   - **Named Peer Concern Reporting**: Trusted student directory lookup isolating reporter identity in `ConcernReportReporter`.
+   - **Optional Daily Mood Check-In**: Toggleable by Admin (`enable_student_self_mood`).
 
-```mermaid
-flowchart TD
-    subgraph ClientLayer["End Users & Devices"]
-        Browser["Modern Web Browser (Desktop / Mobile)"]
-        GA["Google Authenticator (iOS / Android)"]
-    end
+2. **Teacher (`TEACHER`, with optional `is_glc` & `is_swc_member` flags)**:
+   - **Advisory Roster & Absent-Only Logging**: Scoped strictly to `Class.AdviserID == teacher.ID`; auto-flags 3+ consecutive Mon–Fri unexcused absences.
+   - **Ad-Hoc Quick Mood Flag** (`SAD`, `ANGRY`, `ANXIOUS`, `OKAY`, `HAPPY`) & **Behavioral Observations**.
+   - **Escalated Advisory Concerns**: Shows Counselor directives while stripping reporter identity unless Counselor grants explicit consent (`DiscloseReporterIdentity`).
+   - **Formal Incident Escalation (`PMP Sec. 5.10`)**:
+     - `is_glc = true`: Unlocks **GLC Case Conference** tab (`MINOR -> SETTLED` or `MAJOR -> SWC_EVALUATION` with co-GLC self-review conflict-of-interest safeguard and 30 working-day SLA tracking).
+     - `is_swc_member = true`: Unlocks **SWC Panel Review** tab (`SWC_EVALUATION -> PRINCIPAL_REVIEW`).
+   - GLC & SWC flags grant **zero access** to Student Vent Space, Moods, or informal `ConcernReport`s.
 
-    subgraph EdgeLayer["Edge / Reverse Proxy"]
-        Traefik["Traefik SSL Proxy (websecure :443)"]
-    end
+3. **Guidance Counselor (`COUNSELOR`)**:
+   - Scoped to assigned grade pairs (e.g., Grades 7–8, 9–10, 11–12).
+   - **4-Tier Risk Matrix (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`)**: Configurable rolling evaluation (`30d` school-day absences, `14d` moods, `90d` observations, `30d` post-resolution formal incident decay, `POSITIVE_GROWTH = 0`) + **360° Student Profile** + **Resolve Flags**.
+   - **Vent & Converted Kudos Inbox**, **Concerns Triage & External Intake**, **Counseling Cases & Encounters**, **6 Static Reports & UTF-8 BOM CSV Exports**, and **Clinical Audit Log**.
 
-    subgraph ContainerNetwork["Docker Network: services_network"]
-        FE["Frontend Web: sentinel_web (Nginx :80)"]
-        BE["Backend API: sentinel_api (Go Gin :8080)"]
-        Redis["Session & Ticket Cache: sentinel_redis (Redis 7 :6379)"]
-        DB["Relational Database: sentinel_db (MySQL 8.0 :3306)"]
-    end
+4. **Principal (`PRINCIPAL`)**:
+   - Strictly **Aggregate-Only Oversight** across school-wide metrics and reports (zero student PII or clinical data).
+   - **Major Sanctions Docket (`PRINCIPAL_REVIEW`)**: Receives subject student identification strictly for Major Formal Incidents forwarded by SWC to record final institutional decisions (`RESOLVED`).
 
-    Browser -->|HTTPS| Traefik
-    Traefik -->|Host: sentinel.philoxenos.dev| FE
-    Traefik -->|PathPrefix: /api| BE
-    BE <-->|MFA Tickets / Cache| Redis
-    BE <-->|SQL Queries / Audit Logs| DB
-    Browser -.->|6-digit Rolling Code| GA
+5. **System Administrator (`ADMIN`)**:
+   - **Strictly Zero Clinical Access**: Blocked (`403 Forbidden`) from Vent Space, Moods, Concerns, Formal Incidents, Counseling Cases, and Student Clinical Reports.
+   - Manages **Users / Option A Teacher Flags / Counselor Grade Pairs / MFA Resets**, **RA 10173 Parent Consent Registry**, **Classes & Yearly CSV Merge Tool** (with diff preview, `CASE_HANDOFF` logging, new-enrollee `PENDING` consent gating, and bulk Grade 12 graduation), **Live Campus Customization & Risk Threshold Settings**, **Curated 96-Verse & 96-Quote Libraries**, **Retention & Disposal Console**, and **Technical Security Audit Log**.
+
+6. **Universal Daily Inspiration Widget**:
+   - Available for all 5 roles with deterministic rotation across 96 public-domain WEB Bible verses and 96 attributed quotes (`VERSE`, `WORD`, or `SKIP`).
+
+---
+
+## Authentication, Security & Legacy Migration
+
+- **Server-Side Google Token Verification**: `/api/auth/google` verifies Google `id_token` or `access_token` directly with Google endpoints. Raw email sign-in is strictly blocked unless `DEMO_MODE=true`.
+- **Mandatory TOTP 2FA**: Required for `ADMIN`, `COUNSELOR`, and `PRINCIPAL` accounts (or any user with `TOTPEnabled`), backed by Redis or in-memory MFA ticket storage.
+- **Demo Sandbox Isolation**: `DEMO_MODE` defaults to `false`. Persona switching (`/api/auth/demo-switch`) requires both `DEMO_MODE=true`, an authenticated `ADMIN` session, and target `@sentinel.edu` synthetic accounts.
+- **Idempotent Legacy Migration**: At startup, `MigrateLegacyData` preserves existing `sentinel_mysql_data` users (including `TOTPSecret` and edited profile names), converts legacy `GLC` accounts to `TEACHER` + `is_glc=true`, and backfills consent records, enrollment history, vent entries, kudos posts, and 4-tier risk scores.
+
+---
+
+## Production Deployment (Docker Hub & Oracle Ampere ARM64)
+
+### Environment Variables
+
+Configure these variables in Portainer or `.env`:
+
+```env
+GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
+JWT_SECRET=<strong-random-64-char-secret>
+SUPER_ADMIN_EMAIL=gersanibalerwin@gmail.com
+DEMO_MODE=false
+CORS_ALLOWED_ORIGIN=https://sentinel.philoxenos.dev
+
+# Optional Live SMTP Alerting (logged transparently as SIMULATED when unset)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=alerts@example.edu
+SMTP_PASSWORD=<app-password>
+SMTP_FROM=alerts@example.edu
 ```
 
----
-
-## 🔐 Authentication Architecture: Google OAuth + Google Authenticator (TOTP)
-
-Campus Sentinel completely eliminates local database passwords (`PasswordHash` forms are completely abolished). To access the system, every staff member and student must authenticate using their school Google Workspace account backed by hardware-synchronized Time-Based One-Time Passwords (TOTP).
-
-### Zero-Password Security Model
-1. **Directory Whitelisting:** An email address must be pre-enrolled in the school user directory by the Administrator. Unenrolled Google accounts are rejected with `HTTP 403 Forbidden`.
-2. **Account Status Verification:** If an enrolled user account has been deactivated by the Administrator, login is immediately rejected (`HTTP 403 Forbidden`).
-3. **Hardware-Tied 2FA:** The user must provide a valid 6-digit rolling code generated by Google Authenticator (or any RFC 6238-compliant TOTP authenticator).
-4. **Session Token Issuance:** Only upon successful validation of both Google identity and the TOTP code is a signed 24-hour JSON Web Token (JWT) issued.
-
----
-
-### Step-by-Step Google Cloud Console OAuth Setup
-
-To connect Campus Sentinel to Google Cloud Identity:
-
-1. **Access Google Cloud Console:**
-   - Navigate to [Google Cloud Console](https://console.cloud.google.com/) and sign in with your administrator account.
-   - Create a new project (e.g., `Campus Sentinel`) or select an existing project.
-
-2. **Configure the OAuth Consent Screen:**
-   - In the left sidebar, navigate to **APIs & Services** $\rightarrow$ **OAuth consent screen**.
-   - Select **External** (or **Internal** if your school runs an institutional Google Workspace organization).
-   - Click **Create**.
-   - Fill in the required details:
-     - **App name:** `Campus Sentinel`
-     - **User support email:** Select your administrator email.
-     - **Developer contact information:** Enter your technical contact email.
-   - Click **Save and Continue**.
-   - Under **Scopes**, ensure the standard scopes are present: `.../auth/userinfo.email`, `.../auth/userinfo.profile`, and `openid`.
-   - Save and proceed through test users (if in External/Testing mode, add your test emails).
-
-3. **Generate OAuth 2.0 Web Client Credentials:**
-   - Navigate to **APIs & Services** $\rightarrow$ **Credentials**.
-   - Click **+ Create Credentials** $\rightarrow$ **OAuth client ID**.
-   - Under **Application type**, select **Web application**.
-   - **Name:** `Campus Sentinel Production Client`.
-   - **Authorized JavaScript origins:**
-     - Production: `https://sentinel.philoxenos.dev`
-     - Local Development: `http://localhost:3000`
-   - **Authorized redirect URIs:**
-     - Production: `https://sentinel.philoxenos.dev`
-     - Local Development: `http://localhost:3000`
-   - Click **Create**.
-   - Copy the generated **Client ID** (e.g., `1234567890-abcdefg.apps.googleusercontent.com`).
-
-4. **Inject Client ID into Environment:**
-   - In your Docker Compose environment or Portainer stack configuration:
-     ```env
-     GOOGLE_CLIENT_ID=1234567890-abcdefg.apps.googleusercontent.com
-     ```
-   - *Note:* The backend serves this Client ID dynamically via the `GET /api/auth/config` endpoint, guaranteeing the frontend never requires hardcoded secrets or rebuilding when changing credentials.
-
----
-
-### End-User Walkthrough: Google Authenticator (TOTP) Setup
-
-#### Scenario A: First-Time Login (Enrolling Authenticator)
-1. Navigate to the Campus Sentinel login page (`https://sentinel.philoxenos.dev` or `http://localhost:3000`).
-2. Click **Sign in with Google** and select your authorized school email.
-3. Because this is your first time logging in, Campus Sentinel detects that TOTP is not yet configured. The system presents the **Two-Factor Authentication Setup** screen:
-   * A dynamic, high-resolution **QR Code** containing your cryptographically secure OTP Auth URL.
-   * A **Manual Secret Key** (Base32) that can be typed manually if your mobile camera is unavailable.
-4. Open the **Google Authenticator** app on your smartphone (available on [Apple App Store](https://apps.apple.com/app/google-authenticator/id388497605) and [Google Play Store](https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2)).
-5. Tap the **+** (plus) icon in Google Authenticator:
-   * Select **Scan a QR code** and aim your phone's camera at the QR code displayed on the screen, OR
-   * Select **Enter a setup key**, enter Account Name: `Campus Sentinel`, paste the manual key, and keep type as `Time-based`.
-6. Google Authenticator will immediately generate an entry titled `Campus Sentinel (<your-email>)` showing a 6-digit rolling numeric code that refreshes every 30 seconds.
-7. Type the current 6-digit code into the Campus Sentinel verification box and click **Verify & Enable 2FA**.
-8. The system securely encrypts your secret, marks your account as enrolled, issues your session token, and automatically redirects you to your role dashboard.
-
-```
-+-------------------------------------------------------------------+
-|               Two-Factor Authentication Setup                     |
-|                                                                   |
-|   1. Scan this QR code in Google Authenticator:                   |
-|                                                                   |
-|              [  QR CODE IMAGE  ]                                  |
-|                                                                   |
-|   Or enter secret key manually: JBSWY3DPEHPK3PXP                  |
-|                                                                   |
-|   2. Enter the 6-digit verification code from your app:          |
-|              [ _ _ _ _ _ _ ]                                      |
-|                                                                   |
-|                     [ Verify & Enable 2FA ]                       |
-+-------------------------------------------------------------------+
-```
-
-#### Scenario B: Returning User Login
-1. Click **Sign in with Google** and select your enrolled email.
-2. The login screen automatically detects your enrolled status and prompts: **Enter Authenticator Code**.
-3. Open Google Authenticator, check the 6-digit code for `Campus Sentinel`, and enter it.
-4. The backend validates the code against your stored secret (allowing a $\pm 1$ step clock-drift window for network latency) and immediately grants access.
-
-#### Scenario C: Account Recovery & MFA Reset
-* If a staff member or student loses their mobile device or buys a new phone:
-  1. The user contacts the System Administrator (`ADMIN`).
-  2. The Administrator opens the **User Management** portal and clicks **Reset MFA** on the user's record.
-  3. The server invokes `POST /api/users/:id/reset-mfa`, wiping the stored TOTP secret and setting `totp_enabled = false`.
-  4. On the user's next Google sign-in, they are automatically prompted to scan a fresh QR code (Scenario A).
-
----
-
-## 👥 The 5 Canonical Roles & Security Matrix
-
-Campus Sentinel strictly enforces five canonical roles. Access control is maintained at both the API handler level and the frontend view model.
-
-1. **Student (`STUDENT`)**: Enrolled students (Grades 7–12).
-   - Submits daily emotional mood logs (1–5 scale with reflection notes).
-   - Posts positive peer recognition messages to the public Kudos Wall (guarded by automated profanity/harm filters).
-   - Communicates confidentially with their assigned Guidance Counselor via 1-on-1 Vent Space.
-2. **Teacher (`TEACHER`)**: Academic advisers and classroom instructors.
-   - Manages advisory class rosters and logs daily attendance (Present, Tardy, Excused, Unexcused, Cutting Class).
-   - Records behavioral observations (Social Withdrawal, Aggression, Disengagement, Academic Decline).
-   - Submits student appreciation on the Kudos Wall.
-3. **Grade Level Coordinator (`GLC`)**: Supervises academic grade levels.
-   - Monitors grade-wide early warning indicators, truancy rates, and aggregated risk heatmaps.
-   - Scoped coordinator view: *strictly excludes confidential counseling notes and incident triage*.
-4. **Guidance Counselor (`COUNSELOR`)**: Mental health professionals and school guidance staff.
-   - **Exclusively** holds access to the **Concerned Reports / Incident Triage Queue**.
-   - Manages counseling case files, 360° behavioral drill-downs, and Student Well-Being Committee (SWC) referral recommendations.
-   - Engages in 1-on-1 confidential Vent Space conversations with students.
-5. **Admin (`ADMIN`)**: Developer and system administrator.
-   - Manages user accounts, institutional directory roles, and user creation.
-   - **Exclusively** possesses account deactivation/activation authority. Protected against self-deactivation.
-   - Holds administrative authority to reset MFA on user devices.
-   - Monitors the immutable RA 10173 Data Privacy Audit Trail.
-   - *Data Isolation:* The Admin does **not** see sensitive counseling incident triage.
-   - **Admin "View As" Mode:** Includes a dedicated perspective switcher in the navbar to test and demonstrate all 5 roles in real-time.
-
-### Role Permission Matrix
-
-| Capability / Resource | Student | Teacher | GLC | Guidance Counselor | Admin |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Daily Mood Check-In & Calendar** | ✅ Submit/View Own | ❌ | ❌ | Read Confidential Logs | ❌ |
-| **Kudos Wall Posting** | ✅ | ✅ | Read Only | Read Only | Read Only |
-| **Class Attendance Logging** | ❌ | ✅ Assigned Class | Read Scoped | Read All | ❌ |
-| **Behavioral Observations** | ❌ | ✅ Create/View | Read Scoped | Full Access | ❌ |
-| **Early Warning Risk Matrix** | ❌ | ❌ | ✅ Grade Level | ✅ School-wide | ❌ |
-| **Concerned Reports / Incidents** | ❌ | ❌ | ❌ | **✅ EXCLUSIVE** | ❌ |
-| **Counseling Case Files & SWC** | ❌ | ❌ | ❌ | ✅ Full Access | ❌ |
-| **1-on-1 Vent Space** | ✅ With Counselor | ❌ | ❌ | ✅ With Students | ❌ |
-| **User Directory Management** | ❌ | ❌ | ❌ | ❌ | ✅ Full Access |
-| **Account Deactivation** | ❌ | ❌ | ❌ | ❌ | **✅ EXCLUSIVE** |
-| **User MFA Reset** | ❌ | ❌ | ❌ | ❌ | ✅ Full Access |
-| **RA 10173 Audit Logs** | ❌ | ❌ | ❌ | ❌ | ✅ Read Only |
-| **"View As" Presentation Mode** | ❌ | ❌ | ❌ | ❌ | ✅ Switch Any |
-
----
-
-## 🎭 Pre-Seeded Academic Personas & Demonstration Data
-
-Campus Sentinel automatically seeds realistic synthetic demonstration data across Grades 7–12 on first startup. This allows comprehensive evaluation of all roles, behavioral workflows, and risk states without requiring manual data entry.
-
-### Demonstration Personas
-
-| Persona | Canonical Role | Registered Email | Persona Narrative / Demonstration Purpose |
-| :--- | :---: | :--- | :--- |
-| **System Administrator** | `ADMIN` | `admin@sentinel.edu` | RBAC user management, account activation toggles, MFA reset, RA 10173 audit trail. |
-| **Maria Santos** | `COUNSELOR` | `counselor.santos@sentinel.edu` | Exclusive incident queue triage, 360° behavioral drill-downs, counseling case records, SWC referrals. |
-| **Roberto Reyes** | `GLC` | `glc.reyes@sentinel.edu` | Grade Level Coordinator dashboard, aggregated truancy spikes, grade-wide risk monitoring. |
-| **Elena Cruz** | `TEACHER` | `adviser.cruz@sentinel.edu` | Grade 9 Diamond adviser, class attendance recording, logging significant behavioral observations. |
-| **Juan Dela Cruz** | `STUDENT` | `student.juan@sentinel.edu` | 🔴 **High/Critical Risk Story** (weapon threat report, physical aggression note, 4 unexcused cuts). |
-| **Miguel Bautista** | `STUDENT` | `student.miguel@sentinel.edu` | 🟡 **Watchlist Story** (7-day declining mood trajectory, active 1-on-1 Vent Space conversation). |
-| **Althea Mendoza** | `STUDENT` | `student.althea@sentinel.edu` | 🟢 **Baseline Resilient Story** (positive mood history, active Kudos sender, consistent attendance). |
-| **Public Bystander** | *Unauthenticated* | *No login needed* | Public Concern & Incident Reporting Portal with secure tracking code lookup (`CS-2026-XXXX`). |
-
-### Admin "View As" Mode (Client Presentation Capability)
-When signed in as an `ADMIN`, the top navigation bar displays a specialized **"View As [Role]"** perspective control. 
-* This allows administrators, evaluators, and thesis committee panelists to preview the exact user experience, interface scopes, and navigation guards of any role (`Student`, `Teacher`, `Guidance Counselor`, `Grade Level Coordinator`, or `Admin`) instantly.
-* It eliminates the friction of logging in and out of 5 separate Google accounts or authenticators during client demonstrations.
-
----
-
-## 🚢 Portainer & Docker Compose Deployment Guide
-
-Campus Sentinel is fully containerized and designed for production deployment behind Traefik reverse proxy via Portainer or Docker Compose.
-
-### Directory Structure & Compose Files
-```
-campus-sentinel/
-├── docker-compose.yml          # Production stack definition
-├── backend/
-│   ├── Dockerfile             # Multi-stage Go alpine build (ARM64/AMD64)
-│   ├── cmd/api/main.go        # Server entrypoint
-│   └── ...
-└── frontend/
-    ├── Dockerfile             # Multi-stage Node.js build + Nginx Alpine
-    ├── src/                   # React 19 application
-    └── ...
-```
-
-### Production `docker-compose.yml` Specification
-
-```yaml
-volumes:
-  sentinel_db_data:
-    name: sentinel_db_data
-  sentinel_redis_data:
-    name: sentinel_redis_data
-
-networks:
-  services_network:
-    external: true
-    name: services_network
-
-services:
-  # MySQL 8.0 Relational Database Server
-  db:
-    image: mysql:8.0
-    container_name: sentinel_db
-    restart: unless-stopped
-    command: --default-authentication-plugin=mysql_native_password
-    environment:
-      MYSQL_ROOT_PASSWORD: sentinel_secure_root_password
-      MYSQL_DATABASE: campus_sentinel
-      MYSQL_USER: sentinel_user
-      MYSQL_PASSWORD: sentinel_db_password
-    volumes:
-      - sentinel_db_data:/var/lib/mysql
-    networks:
-      - services_network
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # Redis 7 In-Memory Cache & MFA Session Store
-  redis:
-    image: redis:7-alpine
-    container_name: sentinel_redis
-    restart: unless-stopped
-    volumes:
-      - sentinel_redis_data:/data
-    networks:
-      - services_network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # Go Gin Backend REST API
-  backend:
-    image: philoxenos/campus-sentinel-api:latest
-    container_name: sentinel_api
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - services_network
-    environment:
-      - PORT=8080
-      - GIN_MODE=release
-      - MYSQL_DSN=sentinel_user:sentinel_db_password@tcp(sentinel_db:3306)/campus_sentinel?charset=utf8mb4&parseTime=True&loc=Local
-      - REDIS_ADDR=sentinel_redis:6379
-      - JWT_SECRET=campus_sentinel_jwt_secret_production_2026
-      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.sentinel-api.rule=Host(`sentinel.philoxenos.dev`) && PathPrefix(`/api`)"
-      - "traefik.http.routers.sentinel-api.entrypoints=websecure"
-      - "traefik.http.routers.sentinel-api.tls.certresolver=myresolver"
-      - "traefik.http.services.sentinel-api.loadbalancer.server.port=8080"
-
-  # React 19 Frontend Web Application
-  frontend:
-    image: philoxenos/campus-sentinel-web:latest
-    container_name: sentinel_web
-    restart: unless-stopped
-    networks:
-      - services_network
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.sentinel-web.rule=Host(`sentinel.philoxenos.dev`)"
-      - "traefik.http.routers.sentinel-web.entrypoints=websecure"
-      - "traefik.http.routers.sentinel-web.tls.certresolver=myresolver"
-      - "traefik.http.services.sentinel-web.loadbalancer.server.port=80"
-```
-
----
-
-### Step-by-Step Deployment in Portainer
-
-1. **Verify Shared Network:**
-   Ensure the external Traefik network exists on your host:
-   ```bash
-   docker network create services_network || true
-   ```
-
-2. **Open Portainer Web UI:**
-   - Log in to your Portainer dashboard (e.g., `https://portainer.yourdomain.com`).
-   - Select your environment (e.g., **local** / **primary**).
-
-3. **Create the Campus Sentinel Stack:**
-   - In the left sidebar, click **Stacks** $\rightarrow$ **+ Add stack**.
-   - **Name:** `campus-sentinel`.
-   - **Build method:** Select **Web editor** (paste the contents of `docker-compose.yml` above) or **Repository** (point to your Git repository URL and branch `main` or `feat/production-overhaul`).
-
-4. **Define Environment Variables:**
-   Under the stack **Environment variables** section, define:
-   * `GOOGLE_CLIENT_ID` = `your-actual-client-id.apps.googleusercontent.com`
-
-5. **Deploy the Stack:**
-   - Click **Deploy the stack**.
-   - Portainer will pull images, create persistent volumes (`sentinel_db_data`, `sentinel_redis_data`), connect to `services_network`, and monitor health checks.
-   - Once `sentinel_db` and `sentinel_redis` become healthy, `sentinel_api` starts and automatically runs database auto-migrations and seeds initial data.
-
-6. **Verify Endpoints:**
-   - Visit `https://sentinel.philoxenos.dev` in your browser.
-   - Traefik automatically routes SSL traffic and manages Let's Encrypt certificates.
-
----
-
-### Building and Publishing Container Images
-
-To build and publish images for Oracle Cloud / ARM64 or x86 VPS environments:
+### Multi-Arch Build & Push
 
 ```bash
-# Build & push backend image (multi-arch)
+# Backend API (linux/amd64 + linux/arm64 for Oracle Ampere)
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t philoxenos/campus-sentinel-api:latest \
   -f backend/Dockerfile backend --push
 
-# Build & push frontend image (multi-arch)
+# Frontend Web (linux/amd64 + linux/arm64 for Oracle Ampere)
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t philoxenos/campus-sentinel-web:latest \
   -f frontend/Dockerfile frontend --push
@@ -387,75 +88,22 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 ---
 
-## 💻 Local Development Quickstart
+## Local Verification & Testing
 
-For development and testing on a local machine:
-
-### Prerequisites
-* **Go:** 1.22 or newer
-* **Node.js:** 20.x or newer & npm
-* **Docker / Docker Compose:** (Optional, for running MySQL and Redis locally)
-
-### 1. Backend Setup
+### Backend (Go 1.26)
 ```bash
 cd backend
-
-# Option A: Zero-config SQLite mode (runs instantly with no external DB needed)
-go run cmd/api/main.go
-
-# Option B: Run with local MySQL and Redis
-export MYSQL_DSN="sentinel_user:sentinel_db_password@tcp(127.0.0.1:3306)/campus_sentinel?charset=utf8mb4&parseTime=True&loc=Local"
-export REDIS_ADDR="127.0.0.1:6379"
-export GOOGLE_CLIENT_ID="<your-google-client-id>.apps.googleusercontent.com"
-go run cmd/api/main.go
+go test -count=1 ./...
 ```
-*API Server listens at `http://localhost:8080`.*
 
-### 2. Frontend Setup
+### Frontend (React 19 + TypeScript + Vite + Tailwind CSS v4)
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start Vite development server
-npm run dev
-```
-*Frontend web application opens at `http://localhost:3000`.*
-
----
-
-## 🧪 Verification & Testing
-
-### Backend Test Suite
-The backend contains automated unit and integration tests covering role enforcement, Google OAuth authentication, MFA token generation, clock-drift validation, and database seeding.
-
-```bash
-cd backend
-go test -v ./...
-```
-*Expected Result: 100% PASS across all packages (`internal/database`, `internal/handler`, `internal/service`).*
-
-### Frontend Production Build
-Validate TypeScript typings and bundle compilation:
-
-```bash
-cd frontend
+npm run lint
 npm run build
 ```
-*Expected Result: 0 errors; assets bundled cleanly into `frontend/dist/`.*
 
 ---
 
-## 🛡️ Compliance & Data Privacy (RA 10173)
-
-Campus Sentinel was designed to adhere strictly to Republic Act No. 10173 (Philippine Data Privacy Act of 2012):
-* **Strict Principle of Proportionality:** Teachers and coordinators can only view behavioral indicators necessary for academic intervention. Sensitive counseling session transcripts and incident details remain strictly confidential to the Guidance Office.
-* **Immutable Audit Trail:** All access to confidential student records logs the timestamp, requesting user ID, role, action, and IP address.
-* **Consent & Transparency:** Clear privacy notice banners notify students that mood check-ins and vent logs are protected counseling records never disclosed to peers or teachers.
-
----
-
-## 📄 License & Attribution
-Developed by **MSIT Group 10** for the **University of the Philippines Integrated School (UPIS)** Guidance Office.  
-Proprietary & Confidential — All Rights Reserved.
+Developed by **MSIT Group 10** for the **University of the Philippines Integrated School (UPIS)** Guidance Office.
