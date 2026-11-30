@@ -1,311 +1,186 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  User as UserIcon, 
-  Camera, 
-  Phone, 
-  FileText, 
-  Check, 
-  RefreshCw, 
-  Sparkles,
-  ShieldCheck,
-  X
-} from 'lucide-react';
-import { api } from '../services/api';
+import React, { useState } from 'react';
+import { CheckCircle2, KeyRound, ShieldCheck, X } from 'lucide-react';
 import type { User } from '../types';
+import { api } from '../services/api';
 
 interface ProfileModalProps {
-  currentUser: User;
-  isOpen: boolean;
+  user: User;
   isFirstTime?: boolean;
-  onClose: () => void;
-  onProfileUpdated: (updatedUser: User) => void;
-  onShowToast: (message: string, type: 'error' | 'success' | 'warning', title?: string) => void;
+  onClose?: () => void;
+  onUpdated: (user: User) => void;
+  onError: (msg: string) => void;
 }
 
-export const ProfileModal: React.FC<ProfileModalProps> = ({
-  currentUser,
-  isOpen,
-  isFirstTime = false,
-  onClose,
-  onProfileUpdated,
-  onShowToast,
-}) => {
-  const [firstName, setFirstName] = useState(currentUser.first_name || '');
-  const [lastName, setLastName] = useState(currentUser.last_name || '');
-  const [avatarUrl, setAvatarUrl] = useState(
-    currentUser.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${currentUser.first_name || 'User'}`
-  );
-  const [phoneNumber, setPhoneNumber] = useState(currentUser.phone_number || '');
-  const [bio, setBio] = useState(currentUser.bio || '');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+const AVATAR_PRESETS = [
+  'https://api.dicebear.com/7.x/avataaars/svg?seed=Campus1',
+  'https://api.dicebear.com/7.x/avataaars/svg?seed=Campus2',
+  'https://api.dicebear.com/7.x/avataaars/svg?seed=Campus3',
+  'https://api.dicebear.com/7.x/avataaars/svg?seed=Campus4',
+  'https://api.dicebear.com/7.x/bottts/svg?seed=Guardian',
+];
 
-  useEffect(() => {
-    setFirstName(currentUser.first_name || '');
-    setLastName(currentUser.last_name || '');
-    setAvatarUrl(
-      currentUser.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${currentUser.first_name || 'User'}`
-    );
-    setPhoneNumber(currentUser.phone_number || '');
-    setBio(currentUser.bio || '');
-  }, [currentUser, isOpen]);
-
-  if (!isOpen) return null;
-
-  const avatarPresets = [
-    { label: 'Admin Bot', url: 'https://api.dicebear.com/7.x/bottts/svg?seed=Lerwin' },
-    { label: 'Counselor Maria', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Maria' },
-    { label: 'Coordinator Gabriel', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Gabriel' },
-    { label: 'Teacher Elena', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Elena' },
-    { label: 'Teacher Mark', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Mark' },
-    { label: 'Student Miguel', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Miguel' },
-    { label: 'Student Althea', url: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Althea' },
-  ];
-
-  const handleRandomizeAvatar = () => {
-    const seed = Math.random().toString(36).substring(7);
-    setAvatarUrl(`https://api.dicebear.com/7.x/avataaars/svg?seed=${seed}`);
-  };
+export function ProfileModal({ user, isFirstTime = false, onClose, onUpdated, onError }: ProfileModalProps) {
+  const [firstName, setFirstName] = useState(user.first_name || '');
+  const [lastName, setLastName] = useState(user.last_name || '');
+  const [phone, setPhone] = useState(user.phone_number || '');
+  const [bio, setBio] = useState(user.bio || '');
+  const [avatarURL, setAvatarURL] = useState(user.avatar_url || AVATAR_PRESETS[0]);
+  const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstName.trim() || !lastName.trim()) {
-      onShowToast('Please provide both your First Name and Last Name.', 'warning');
+      onError('First and last names are required.');
       return;
     }
-
-    setIsSubmitting(true);
+    setSaving(true);
     try {
-      const updated = await api.updateProfile({
+      const res = await api.auth.updateProfile({
         first_name: firstName.trim(),
         last_name: lastName.trim(),
-        avatar_url: avatarUrl.trim(),
-        phone_number: phoneNumber.trim(),
+        phone_number: phone.trim(),
         bio: bio.trim(),
+        avatar_url: avatarURL.trim(),
       });
-
-      onProfileUpdated({
-        ...currentUser,
-        ...updated,
-        profile_completed: true,
-      });
-
-      onShowToast(
-        isFirstTime ? 'Profile completed successfully! Welcome to Campus Sentinel.' : 'Your profile has been updated.',
-        'success',
-        isFirstTime ? 'Welcome!' : 'Profile Saved'
-      );
-      onClose();
-    } catch (err: any) {
-      onShowToast(err.message || 'Failed to update profile', 'error');
+      onUpdated(res.user);
+      if (onClose) onClose();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed saving profile.');
     } finally {
-      setIsSubmitting(false);
+      setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full p-5 sm:p-7 shadow-2xl border border-slate-200 space-y-5 animate-in fade-in duration-200 max-h-[92vh] overflow-y-auto">
-        
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-                <UserIcon className="w-4 h-4" />
-              </span>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                {isFirstTime ? 'Complete Your Profile' : 'Edit Your Profile'}
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500">
-              {isFirstTime
-                ? 'Welcome! Please review or encode your personal information and choose your profile picture.'
-                : 'Modify your display name, contact phone number, and profile picture avatar.'}
-            </p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+      <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              {isFirstTime ? 'Complete Your Institutional Profile' : 'Edit Profile & Account'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">{user.email} · {user.role}</p>
           </div>
-
-          {!isFirstTime && (
+          {!isFirstTime && onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          
-          {/* Avatar Preview & Selection */}
-          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-              Profile Picture / Avatar
-            </label>
-
-            <div className="flex items-center gap-4">
-              <div className="relative group shrink-0">
-                <img
-                  src={avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${firstName || 'User'}`}
-                  alt="Avatar Preview"
-                  className="w-16 h-16 rounded-2xl bg-white border-2 border-indigo-200 shadow-sm object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={handleRandomizeAvatar}
-                  title="Generate Random Avatar"
-                  className="absolute -bottom-1 -right-1 bg-indigo-600 text-white p-1 rounded-full shadow hover:bg-indigo-700 transition cursor-pointer"
-                >
-                  <Sparkles className="w-3 h-3" />
-                </button>
-              </div>
-
-              <div className="flex-1 space-y-1.5">
-                <div className="text-[11px] text-slate-500">Choose a quick preset or paste a custom photo URL:</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {avatarPresets.map((preset, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setAvatarUrl(preset.url)}
-                      className={`text-[10px] font-medium px-2 py-1 rounded-lg border transition cursor-pointer ${
-                        avatarUrl === preset.url
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {isFirstTime && (
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 text-xs text-indigo-900">
+              Welcome to Campus Sentinel! Confirm your display name and profile picture below to continue to your dashboard.
             </div>
+          )}
 
-            {/* Custom URL Input */}
-            <div>
-              <div className="relative">
-                <Camera className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="url"
-                  placeholder="Or enter custom image URL (https://...)"
-                  value={avatarUrl}
-                  onChange={(e) => setAvatarUrl(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                />
+          <div className="flex items-center gap-4">
+            <img
+              src={avatarURL || AVATAR_PRESETS[0]}
+              alt="Profile Avatar"
+              className="w-16 h-16 rounded-full border-2 border-indigo-100 bg-slate-100 object-cover shrink-0"
+            />
+            <div className="flex-1 space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">Quick Avatar Presets</label>
+              <div className="flex items-center gap-2">
+                {AVATAR_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAvatarURL(preset)}
+                    className={`w-8 h-8 rounded-full overflow-hidden border-2 transition-all cursor-pointer ${
+                      avatarURL === preset ? 'border-indigo-600 scale-105' : 'border-slate-200 opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={preset} alt="Preset" className="w-full h-full object-cover" />
+                  </button>
+                ))}
               </div>
+              <input
+                type="url"
+                value={avatarURL}
+                onChange={(e) => setAvatarURL(e.target.value)}
+                placeholder="Or paste custom avatar image URL..."
+                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
             </div>
           </div>
 
-          {/* First & Last Name */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                First Name <span className="text-rose-500">*</span>
-              </label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">First Name *</label>
               <input
                 type="text"
                 required
-                placeholder="e.g. Lerwin"
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
-                className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden text-xs font-medium"
+                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
             </div>
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Last Name <span className="text-rose-500">*</span>
-              </label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Last Name *</label>
               <input
                 type="text"
                 required
-                placeholder="e.g. Gersaniba"
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
-                className="w-full p-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden text-xs font-medium"
+                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
             </div>
           </div>
 
-          {/* Phone Number */}
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">
-              Contact Phone / Mobile Number
-            </label>
-            <div className="relative">
-              <Phone className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400" />
-              <input
-                type="tel"
-                placeholder="e.g. 0917-123-4567"
-                value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden text-xs"
-              />
-            </div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Contact / Phone Number (Optional)</label>
+            <input
+              type="text"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="e.g., 0917-000-0000"
+              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
           </div>
 
-          {/* Bio / Title */}
           <div>
-            <label className="block font-semibold text-slate-700 mb-1">
-              Bio / Role Description (Optional)
-            </label>
-            <div className="relative">
-              <FileText className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-              <input
-                type="text"
-                placeholder="e.g. Grade 10 Section Adviser, Super Administrator"
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden text-xs"
-              />
-            </div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Institutional Role Note / Bio</label>
+            <input
+              type="text"
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Department, Advisory Section, or short note..."
+              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
           </div>
 
-          {/* Institutional Info (Read-Only) */}
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-600 flex flex-col sm:flex-row justify-between gap-2">
-            <div>
-              <span className="text-slate-400 block text-[10px]">Institutional Google Account:</span>
-              <span className="font-mono font-medium text-slate-800">{currentUser.email}</span>
-            </div>
-            <div className="sm:text-right">
-              <span className="text-slate-400 block text-[10px]">Assigned Role:</span>
-              <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
-                <ShieldCheck className="w-3 h-3" />
-                <span>{currentUser.role}</span>
-              </span>
-            </div>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
-            {!isFirstTime && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2.5 border border-slate-200 text-slate-600 hover:bg-slate-50 font-semibold rounded-xl transition cursor-pointer"
-              >
-                Cancel
-              </button>
-            )}
-            <button
-              type="submit"
-              disabled={isSubmitting || !firstName.trim() || !lastName.trim()}
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer"
-            >
-              {isSubmitting ? (
+          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              {user.totp_enabled ? (
                 <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Saving Profile...</span>
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>2FA TOTP Active</span>
                 </>
               ) : (
                 <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{isFirstTime ? 'Save & Proceed to Portal' : 'Save Changes'}</span>
+                  <KeyRound className="w-4 h-4 text-slate-400" />
+                  <span>Standard Google SSO Session</span>
                 </>
               )}
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {saving ? 'Saving...' : 'Save Profile'}
             </button>
           </div>
         </form>
       </div>
     </div>
   );
-};
+}
