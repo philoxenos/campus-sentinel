@@ -15,16 +15,26 @@ export function DailyWidgetBanner({ open, onClose }: DailyWidgetBannerProps) {
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
-    api.widget
-      .getDaily()
-      .then((res) => {
-        setPayload(res);
-        if (res.response_choice === 'VERSE') setSelectedMode('VERSE');
-        else if (res.response_choice === 'WORD') setSelectedMode('WORD');
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      api.widget
+        .getDaily()
+        .then((res) => {
+          if (!active) return;
+          setPayload(res);
+          if (res.response_choice === 'VERSE') setSelectedMode('VERSE');
+          else if (res.response_choice === 'WORD') setSelectedMode('WORD');
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [open]);
 
   if (!open) return null;

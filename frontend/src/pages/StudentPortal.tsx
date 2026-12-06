@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Flag,
   HeartHandshake,
@@ -84,6 +84,10 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
   const [moods, setMoods] = useState<DailyMood[]>([]);
   const [moodScore, setMoodScore] = useState(4);
   const [moodNote, setMoodNote] = useState('');
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const loadTab = useCallback(async (activeTab: Tab) => {
     try {
@@ -103,12 +107,15 @@ export function StudentPortal({ user, onUserUpdate, onSuccess, onError }: Studen
         setMoods(res.moods || []);
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to load portal data.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Unable to load portal data.');
     }
-  }, [moodEnabled, onError]);
+  }, [moodEnabled]);
 
   useEffect(() => {
-    void loadTab(tab);
+    const timer = window.setTimeout(() => {
+      void loadTab(tab);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [tab, loadTab]);
 
   const handlePostKudos = async (e: React.FormEvent) => {

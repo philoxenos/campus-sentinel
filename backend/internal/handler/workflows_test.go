@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"campus-sentinel/backend/internal/database"
 	"campus-sentinel/backend/internal/model"
 )
 
@@ -439,6 +440,18 @@ func TestOrphanStudentConsentRegistryAndNonNullCSVPreview(t *testing.T) {
 	}
 	if strings.Contains(wPrev.Body.String(), ":null") {
 		t.Fatalf("CSV preview returned null slice in JSON (causes React white-screen crash): %s", wPrev.Body.String())
+	}
+
+	// 4. Super Admin & Admin can fetch seeded Verse & Quote libraries cleanly (200 OK)
+	superTok, _ := makeJWT(t, db, database.GetBootstrapSuperAdminEmail())
+	for _, libPath := range []string{"/api/admin/libraries/verses", "/api/admin/libraries/quotes"} {
+		reqLib := httptest.NewRequest(http.MethodGet, libPath, nil)
+		reqLib.Header.Set("Authorization", "Bearer "+superTok)
+		wLib := httptest.NewRecorder()
+		r.ServeHTTP(wLib, reqLib)
+		if wLib.Code != http.StatusOK || strings.Contains(wLib.Body.String(), `"verses":[]`) || strings.Contains(wLib.Body.String(), `"quotes":[]`) {
+			t.Fatalf("expected seeded 200 library response for %s, got %d (%d bytes)", libPath, wLib.Code, wLib.Body.Len())
+		}
 	}
 }
 

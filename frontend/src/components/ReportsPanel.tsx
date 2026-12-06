@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Download, Lock, RefreshCw } from 'lucide-react';
 import type { ReportsOverviewPayload } from '../types';
 import { api, downloadAuthenticatedCSV } from '../services/api';
@@ -11,21 +11,39 @@ export function ReportsPanel({ onError }: ReportsPanelProps) {
   const [data, setData] = useState<ReportsOverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.reports.getOverview();
       setData(res);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed loading reports.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading reports.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void load();
+    let active = true;
+    api.reports
+      .getOverview()
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch((err) => {
+        if (active) onErrorRef.current(err instanceof Error ? err.message : 'Failed loading reports.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleCSV = async (type: string) => {

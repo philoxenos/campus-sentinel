@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Gavel, Lock, ShieldCheck } from 'lucide-react';
 import type { FormalIncident } from '../types';
 import { api } from '../services/api';
@@ -29,6 +29,10 @@ export function PrincipalPortal({ onSuccess, onError }: PrincipalPortalProps) {
   const [gradeBreakdown, setGradeBreakdown] = useState<Array<{ grade_level: number; section_name: string; risk_level: string; count: number }>>([]);
   const [incidents, setIncidents] = useState<FormalIncident[]>([]);
   const [decisionMap, setDecisionMap] = useState<Record<number, string>>({});
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const loadTab = useCallback(async (active: Tab) => {
     try {
@@ -41,12 +45,15 @@ export function PrincipalPortal({ onSuccess, onError }: PrincipalPortalProps) {
         setIncidents(res.incidents || []);
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed loading Principal oversight data.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading Principal oversight data.');
     }
-  }, [onError]);
+  }, []);
 
   useEffect(() => {
-    void loadTab(tab);
+    const timer = window.setTimeout(() => {
+      void loadTab(tab);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [tab, loadTab]);
 
   const handleDecide = async (id: number) => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Database,
@@ -181,6 +181,10 @@ export function AdminPortal({ user, onSuccess, onError }: AdminPortalProps) {
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('ALL');
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const loadTab = useCallback(async (active: Tab) => {
     try {
@@ -227,12 +231,15 @@ export function AdminPortal({ user, onSuccess, onError }: AdminPortalProps) {
         setAuditLogs(res.logs || []);
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed loading Admin view.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading Admin view.');
     }
-  }, [onError]);
+  }, []);
 
   useEffect(() => {
-    void loadTab(tab);
+    const timer = window.setTimeout(() => {
+      void loadTab(tab);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [tab, loadTab]);
 
   const handleCreateUser = async (e: React.FormEvent) => {

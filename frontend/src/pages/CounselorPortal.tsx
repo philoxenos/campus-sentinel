@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -96,6 +96,10 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
   // Formal Incidents (read-only) & Clinical Audit
   const [incidents, setIncidents] = useState<FormalIncident[]>([]);
   const [auditLogs, setAuditLogs] = useState<ClinicalAuditLog[]>([]);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -104,9 +108,9 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       setStats(res.stats);
       setAlerts(res.alerts || []);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed loading counselor dashboard.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading counselor dashboard.');
     }
-  }, [onError]);
+  }, []);
 
   const loadTab = useCallback(async (active: Tab) => {
     try {
@@ -141,16 +145,23 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
         setAuditLogs(res.logs || []);
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed loading module data.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading module data.');
     }
-  }, [loadDashboard, onError]);
-
-  useEffect(() => {
-    void loadDashboard();
   }, [loadDashboard]);
 
   useEffect(() => {
-    void loadTab(tab);
+    const timer = window.setTimeout(() => {
+      void loadDashboard();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadDashboard]);
+
+  useEffect(() => {
+    if (tab === 'RISK') return;
+    const timer = window.setTimeout(() => {
+      void loadTab(tab);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [tab, loadTab]);
 
   const open360Profile = async (studentId: number) => {
@@ -362,9 +373,8 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                  tab === item.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${tab === item.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 {item.label}
@@ -400,9 +410,8 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
                     key={t}
                     type="button"
                     onClick={() => setTierFilter(t)}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
-                      tierFilter === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'
-                    }`}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${tierFilter === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'
+                      }`}
                   >
                     {t}
                   </button>
@@ -516,13 +525,12 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
                   {(th.entries || []).map((entry) => (
                     <div
                       key={entry.id}
-                      className={`rounded-xl p-3 text-xs border ${
-                        entry.flagged
-                          ? 'bg-rose-50/70 border-rose-200'
-                          : entry.sender_id === user.id
+                      className={`rounded-xl p-3 text-xs border ${entry.flagged
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : entry.sender_id === user.id
                           ? 'bg-emerald-50/70 border-emerald-200'
                           : 'bg-slate-50 border-slate-200'
-                      }`}
+                        }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                         <div className="flex items-center gap-1.5">
@@ -644,8 +652,8 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
               const reporterLabel = rpt.reporter?.reporter_user
                 ? `${rpt.reporter.reporter_user.first_name} ${rpt.reporter.reporter_user.last_name} (${rpt.reporter.reporter_user.email})`
                 : rpt.reporter?.external_reporter_name
-                ? `${rpt.reporter.external_reporter_name} (${rpt.reporter.external_reporter_relationship})`
-                : 'System On File';
+                  ? `${rpt.reporter.external_reporter_name} (${rpt.reporter.external_reporter_relationship})`
+                  : 'System On File';
 
               return (
                 <div key={rpt.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs shadow-xs">

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarX2,
@@ -92,6 +92,10 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
 
   const [swcQueue, setSwcQueue] = useState<FormalIncident[]>([]);
   const [swcRecMap, setSwcRecMap] = useState<Record<number, string>>({});
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const loadTab = useCallback(async (active: Tab) => {
     try {
@@ -100,12 +104,18 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
         setClasses(clsRes.classes || []);
         setRoster(clsRes.roster || []);
         setAbsences(absRes.absences || []);
-        if (clsRes.roster?.length && !absStudentId) setAbsStudentId(clsRes.roster[0].id);
+        if (clsRes.roster?.length) {
+          const firstId = clsRes.roster[0].id;
+          setAbsStudentId((prev) => prev || firstId);
+        }
       } else if (active === 'MOOD') {
         const [clsRes, moodRes] = await Promise.all([api.teacher.getClasses(), api.teacher.getMoodFlags()]);
         setRoster(clsRes.roster || []);
         setMoodFlags(moodRes.mood_flags || []);
-        if (clsRes.roster?.length && !moodStudentId) setMoodStudentId(clsRes.roster[0].id);
+        if (clsRes.roster?.length) {
+          const firstId = clsRes.roster[0].id;
+          setMoodStudentId((prev) => prev || firstId);
+        }
       } else if (active === 'CONCERNS') {
         const [oRes, mRes, eRes] = await Promise.all([
           api.teacher.getObservations(),
@@ -126,12 +136,15 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
         setSwcQueue(res.incidents || []);
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to load teacher data.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Unable to load teacher data.');
     }
-  }, [absStudentId, moodStudentId, onError, user.is_glc, user.is_swc_member]);
+  }, [user.is_glc, user.is_swc_member]);
 
   useEffect(() => {
-    void loadTab(tab);
+    const timer = window.setTimeout(() => {
+      void loadTab(tab);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [tab, loadTab]);
 
   const handleLogAbsence = async (e: React.FormEvent) => {

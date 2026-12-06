@@ -47,9 +47,11 @@ export function removeAuthToken() {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
     ...((init.headers as Record<string, string>) || {}),
   };
+  if (init.body !== undefined && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
@@ -64,7 +66,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    const msg = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
+    const msg =
+      typeof data.error === 'string'
+        ? data.error
+        : res.status === 403
+        ? `Access blocked (HTTP 403 on ${path}) — ensure your session role is ADMIN and backend/WAF allows this route.`
+        : `Request failed (HTTP ${res.status} on ${path})`;
     throw new Error(msg);
   }
   return data as unknown as T;

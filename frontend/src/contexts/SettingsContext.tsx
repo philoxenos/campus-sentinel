@@ -55,7 +55,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshSettings();
+    const timer = window.setTimeout(() => {
+      void refreshSettings();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [refreshSettings]);
 
   return (

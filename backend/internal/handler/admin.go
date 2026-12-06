@@ -809,7 +809,7 @@ func UpdateAdminSettings(c *gin.Context) {
 }
 
 func ListVerses(c *gin.Context) {
-	var verses []model.VerseLibrary
+	verses := []model.VerseLibrary{}
 	database.DB.Order("emotion_category asc, id asc").Find(&verses)
 	c.JSON(http.StatusOK, gin.H{"verses": verses})
 }
@@ -847,7 +847,7 @@ func DeleteVerse(c *gin.Context) {
 }
 
 func ListQuotes(c *gin.Context) {
-	var quotes []model.QuoteLibrary
+	quotes := []model.QuoteLibrary{}
 	database.DB.Order("emotion_category asc, id asc").Find(&quotes)
 	c.JSON(http.StatusOK, gin.H{"quotes": quotes})
 }

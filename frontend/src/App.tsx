@@ -54,7 +54,7 @@ class PortalErrorBoundary extends React.Component<
 function SentinelShell() {
   const { settings } = useSettings();
   const [user, setUser] = useState<User | null>(null);
-  const [initializing, setInitializing] = useState(true);
+  const [initializing, setInitializing] = useState(() => Boolean(getAuthToken()));
   const [publicRoute, setPublicRoute] = useState(() => window.location.hash === '#/public');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [dailyWidgetOpen, setDailyWidgetOpen] = useState(false);
@@ -75,7 +75,12 @@ function SentinelShell() {
     (type: ToastMessage['type'], message: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const durationMs = type === 'error' ? 5500 : 3800;
-      setToasts((prev) => [...prev, { id, type, message, durationMs }]);
+      setToasts((prev) => {
+        if (prev.some((t) => t.type === type && t.message === message)) {
+          return prev;
+        }
+        return [...prev.slice(-3), { id, type, message, durationMs }];
+      });
       timersRef.current[id] = window.setTimeout(() => {
         dismissToast(id);
       }, durationMs);
@@ -83,9 +88,13 @@ function SentinelShell() {
     [dismissToast]
   );
 
+  const handleSuccess = useCallback((m: string) => addToast('success', m), [addToast]);
+  const handleError = useCallback((m: string) => addToast('error', m), [addToast]);
+
   useEffect(() => {
+    const timers = timersRef.current;
     return () => {
-      Object.values(timersRef.current).forEach((t) => window.clearTimeout(t));
+      Object.values(timers).forEach((t) => window.clearTimeout(t));
     };
   }, []);
 
@@ -97,15 +106,20 @@ function SentinelShell() {
 
   useEffect(() => {
     const token = getAuthToken();
-    if (!token) {
-      setInitializing(false);
-      return;
-    }
+    if (!token) return;
+    let active = true;
     api.auth
       .getMe()
-      .then((res) => setUser(res.user))
+      .then((res) => {
+        if (active) setUser(res.user);
+      })
       .catch(() => removeAuthToken())
-      .finally(() => setInitializing(false));
+      .finally(() => {
+        if (active) setInitializing(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleLogout = () => {
@@ -151,8 +165,8 @@ function SentinelShell() {
             window.location.hash = '';
             setPublicRoute(false);
           }}
-          onSuccess={(m) => addToast('success', m)}
-          onError={(m) => addToast('error', m)}
+          onSuccess={handleSuccess}
+          onError={handleError}
         />
       ) : !user ? (
         <LoginPage
@@ -164,7 +178,7 @@ function SentinelShell() {
             window.location.hash = '#/public';
             setPublicRoute(true);
           }}
-          onError={(m) => addToast('error', m)}
+          onError={handleError}
         />
       ) : (
         <>
@@ -180,43 +194,43 @@ function SentinelShell() {
           <main className="pb-12">
             <PortalErrorBoundary>
               {user.role === 'STUDENT' &&
-              (user.consent_record?.status !== 'GIVEN' || !user.consent_record?.student_assent) ? (
+                (user.consent_record?.status !== 'GIVEN' || !user.consent_record?.student_assent) ? (
                 <PrivacyGateModal
                   consent={user.consent_record || null}
                   schoolName={settings.school_name || 'Campus Sentinel'}
                   onAssentGranted={handleAssentGranted}
                   onLogout={handleLogout}
-                  onError={(m) => addToast('error', m)}
+                  onError={handleError}
                 />
               ) : user.role === 'STUDENT' ? (
                 <StudentPortal
                   user={user}
                   onUserUpdate={setUser}
-                  onSuccess={(m) => addToast('success', m)}
-                  onError={(m) => addToast('error', m)}
+                  onSuccess={handleSuccess}
+                  onError={handleError}
                 />
               ) : user.role === 'TEACHER' ? (
                 <TeacherPortal
                   user={user}
-                  onSuccess={(m) => addToast('success', m)}
-                  onError={(m) => addToast('error', m)}
+                  onSuccess={handleSuccess}
+                  onError={handleError}
                 />
               ) : user.role === 'COUNSELOR' ? (
                 <CounselorPortal
                   user={user}
-                  onSuccess={(m) => addToast('success', m)}
-                  onError={(m) => addToast('error', m)}
+                  onSuccess={handleSuccess}
+                  onError={handleError}
                 />
               ) : user.role === 'PRINCIPAL' ? (
                 <PrincipalPortal
-                  onSuccess={(m) => addToast('success', m)}
-                  onError={(m) => addToast('error', m)}
+                  onSuccess={handleSuccess}
+                  onError={handleError}
                 />
               ) : (
                 <AdminPortal
                   user={user}
-                  onSuccess={(m) => addToast('success', m)}
-                  onError={(m) => addToast('error', m)}
+                  onSuccess={handleSuccess}
+                  onError={handleError}
                 />
               )}
             </PortalErrorBoundary>
@@ -231,7 +245,7 @@ function SentinelShell() {
                 setUser(updated);
                 addToast('success', 'Profile saved cleanly.');
               }}
-              onError={(m) => addToast('error', m)}
+              onError={handleError}
             />
           )}
 
