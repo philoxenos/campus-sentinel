@@ -1,21 +1,55 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1e1b4b" />
-      <stop offset="50%" stop-color="#312e81" />
-      <stop offset="100%" stop-color="#2563eb" />
-    </linearGradient>
-    <linearGradient id="gold" x1="20" y1="15" x2="80" y2="85" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#fef08a" />
-      <stop offset="50%" stop-color="#fbbf24" />
-      <stop offset="100%" stop-color="#d97706" />
-    </linearGradient>
-  </defs>
-  <rect x="4" y="4" width="92" height="92" rx="22" fill="url(#bg)" stroke="url(#gold)" stroke-width="4" />
-  <path d="M50 16L78 27V49C78 66.5 66.2 80.5 50 86C33.8 80.5 22 66.5 22 49V27L50 16Z" fill="#0f172a" fill-opacity="0.35" stroke="url(#gold)" stroke-width="3.5" stroke-linejoin="round" />
-  <path d="M50 28L62 43H38L50 28Z" fill="url(#gold)" />
-  <rect x="35" y="46" width="6" height="22" rx="2" fill="#f8fafc" />
-  <rect x="47" y="46" width="6" height="22" rx="2" fill="#f8fafc" />
-  <rect x="59" y="46" width="6" height="22" rx="2" fill="#f8fafc" />
-  <rect x="32" y="69" width="36" height="4.5" rx="2" fill="url(#gold)" />
+  <!-- Tactile 3D Shield Lip (UP Maroon Lip) -->
+  <path
+    d="M50 11L85 22V50C85 70 70 86 50 93C30 86 15 70 15 50V22L50 11Z"
+    fill="#4F090B"
+  />
+  <!-- Main Rounded Shield (UP Maroon + UP Gold Trim) -->
+  <path
+    d="M50 7L85 18V46C85 66 70 82 50 89C30 82 15 66 15 46V18L50 7Z"
+    fill="#7B1113"
+    stroke="#F3C623"
+    stroke-width="3.5"
+    stroke-linejoin="round"
+  />
+  <!-- Upper Gloss Highlight -->
+  <path
+    d="M23 24L48 15.5"
+    stroke="#911619"
+    stroke-width="5"
+    stroke-linecap="round"
+  />
+  <!-- UP Gold Crown Star -->
+  <path
+    d="M50 14.5L52.6 19.7L58.4 20.5L54.2 24.6L55.2 30.3L50 27.6L44.8 30.3L45.8 24.6L41.6 20.5L47.4 19.7L50 14.5Z"
+    fill="#F3C623"
+    stroke="#B98900"
+    stroke-width="1.2"
+    stroke-linejoin="round"
+  />
+  <!-- Inner Warm Alabaster Crest -->
+  <path
+    d="M50 33L73 40V54C73 67 63 76 50 81C37 76 27 67 27 54V40L50 33Z"
+    fill="#FAF8F5"
+  />
+  <!-- UP Forest Green Academic Pediment & Pillars -->
+  <path
+    d="M36 47L50 38L64 47H36Z"
+    fill="#014421"
+    stroke="#014421"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+  <rect x="39" y="49.5" width="5" height="14.5" rx="2" fill="#014421" />
+  <rect x="47.5" y="49.5" width="5" height="14.5" rx="2" fill="#015D2D" />
+  <rect x="56" y="49.5" width="5" height="14.5" rx="2" fill="#014421" />
+  <!-- UP Gold Plinth Base -->
+  <rect x="35" y="65.5" width="30" height="4" rx="2" fill="#F3C623" />
+  <!-- UP Forest Green Laurel Accents -->
+  <ellipse cx="32.5" cy="56" rx="2.2" ry="4.2" transform="rotate(-24 32.5 56)" fill="#015D2D" />
+  <ellipse cx="35.5" cy="65" rx="2.1" ry="4" transform="rotate(-42 35.5 65)" fill="#014421" />
+  <ellipse cx="67.5" cy="56" rx="2.2" ry="4.2" transform="rotate(24 67.5 56)" fill="#015D2D" />
+  <ellipse cx="64.5" cy="65" rx="2.1" ry="4" transform="rotate(42 64.5 65)" fill="#014421" />
+  <!-- Laurel Center Tie -->
+  <circle cx="50" cy="74" r="2.6" fill="#F3C623" />
 </svg>

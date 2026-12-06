@@ -1,5 +1,33 @@
 export type Role = 'STUDENT' | 'TEACHER' | 'COUNSELOR' | 'PRINCIPAL' | 'ADMIN';
 
+export type ModuleKey =
+  | 'wellness_kudos'
+  | 'wellness_vent'
+  | 'wellness_concerns'
+  | 'wellness_mood'
+  | 'teacher_monitoring'
+  | 'teacher_concerns'
+  | 'incident_file'
+  | 'incident_glc'
+  | 'incident_swc'
+  | 'counselor_dashboard'
+  | 'counselor_vent'
+  | 'counselor_concerns'
+  | 'counselor_cases'
+  | 'counselor_incidents'
+  | 'counselor_audit'
+  | 'principal_overview'
+  | 'principal_incidents'
+  | 'reports_analytics'
+  | 'admin_users'
+  | 'rbac_manage'
+  | 'admin_consents'
+  | 'admin_classes'
+  | 'admin_settings'
+  | 'admin_libraries'
+  | 'admin_retention'
+  | 'admin_audit';
+
 export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 export type ConsentStatus = 'PENDING' | 'GIVEN' | 'WITHDRAWN';
@@ -61,8 +89,36 @@ export interface User {
   glc_grade_level?: number | null;
   is_swc_member: boolean;
   swc_grade_level?: number | null;
+  is_super_admin: boolean;
+  hierarchy_rank: number;
+  effective_permissions: Record<string, boolean>;
+  custom_permissions?: Record<string, boolean>;
   student_profile?: StudentProfile;
   consent_record?: ConsentRecord;
+}
+
+export type RBACLockReason = '' | 'SELF' | 'EQUAL_OR_HIGHER_RANK' | 'FULL_ACCESS_ROLE';
+
+export interface PermissionDefinition {
+  key: ModuleKey;
+  label: string;
+  description: string;
+  group: string;
+}
+
+export interface RBACMatrixUser extends User {
+  can_edit_permissions: boolean;
+  can_reset_to_default: boolean;
+  lock_reason: RBACLockReason;
+}
+
+export interface RBACMatrixResponse {
+  actor_id: number;
+  actor_rank: number;
+  super_admin_email?: string;
+  permission_catalog: PermissionDefinition[];
+  role_defaults: Record<string, Record<string, boolean>>;
+  users: RBACMatrixUser[];
 }
 
 export interface DirectoryStudent {

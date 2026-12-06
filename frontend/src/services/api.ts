@@ -16,6 +16,7 @@ import type {
   FormalIncident,
   KudosWallPost,
   QuoteItem,
+  RBACMatrixResponse,
   ReportsOverviewPayload,
   RiskEvaluation,
   Role,
@@ -442,5 +443,17 @@ export const api = {
         { method: 'POST', body: JSON.stringify({ confirm: true }) }
       ),
     getAuditLogs: () => request<{ logs: SecurityAuditLog[] }>('/admin/audit-logs'),
+  },
+
+  rbac: {
+    getMatrix: () => request<RBACMatrixResponse>('/rbac/matrix'),
+    updateUserPermissions: (
+      id: number,
+      payload: { permissions?: Record<string, boolean>; reset_to_default?: boolean }
+    ) =>
+      request<{ user: User }>(`/rbac/users/${id}/permissions`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
   },
 };
