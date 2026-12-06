@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BarChart3, Gavel, Lock, ShieldCheck } from 'lucide-react';
+import { Gavel, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { FormalIncident, ModuleKey } from '../types';
 import { api } from '../services/api';
-import { ReportsPanel } from '../components/ReportsPanel';
+import { useSettings } from '../contexts/SettingsContext';
 
 interface PrincipalPortalProps {
   activeModule?: ModuleKey;
@@ -10,10 +10,34 @@ interface PrincipalPortalProps {
   onError: (msg: string) => void;
 }
 
-type Tab = 'OVERVIEW' | 'INCIDENTS' | 'REPORTS';
+type PrincipalView = 'OVERVIEW' | 'INCIDENTS';
 
-export function PrincipalPortal({ onSuccess, onError }: PrincipalPortalProps) {
-  const [tab, setTab] = useState<Tab>('OVERVIEW');
+function moduleToView(activeModule?: ModuleKey): PrincipalView {
+  return activeModule === 'principal_incidents' ? 'INCIDENTS' : 'OVERVIEW';
+}
+
+const RISK_BADGE_MAP: Record<string, string> = {
+  LOW: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
+  MEDIUM: 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]',
+  HIGH: 'bg-orange-50 text-orange-900 border-orange-300',
+  CRITICAL: 'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]',
+};
+
+const RISK_BAR_MAP: Record<string, string> = {
+  LOW: 'bg-[var(--up-green)]',
+  MEDIUM: 'bg-[var(--up-gold)]',
+  HIGH: 'bg-orange-500',
+  CRITICAL: 'bg-[var(--up-maroon)]',
+};
+
+export function PrincipalPortal({
+  activeModule = 'principal_overview',
+  onSuccess,
+  onError,
+}: PrincipalPortalProps) {
+  const { settings } = useSettings();
+  const activeView = moduleToView(activeModule);
+
   const [summary, setSummary] = useState<{
     active_students: number;
     consents_given: number;
@@ -27,210 +51,394 @@ export function PrincipalPortal({ onSuccess, onError }: PrincipalPortalProps) {
     incidents_minor_total: number;
     incidents_sla_overdue: number;
   } | null>(null);
-  const [gradeBreakdown, setGradeBreakdown] = useState<Array<{ grade_level: number; section_name: string; risk_level: string; count: number }>>([]);
+  const [riskDistribution, setRiskDistribution] = useState<
+    Array<{ risk_level: string; count: number }>
+  >([]);
+  const [gradeBreakdown, setGradeBreakdown] = useState<
+    Array<{ grade_level: number; section_name: string; risk_level: string; count: number }>
+  >([]);
   const [incidents, setIncidents] = useState<FormalIncident[]>([]);
   const [decisionMap, setDecisionMap] = useState<Record<number, string>>({});
+  const [submittingId, setSubmittingId] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
 
-  const loadTab = useCallback(async (active: Tab) => {
+  const loadView = useCallback(async (view: PrincipalView, quiet = false) => {
+    if (quiet) setRefreshing(true);
     try {
-      if (active === 'OVERVIEW') {
+      if (view === 'OVERVIEW') {
         const res = await api.principal.getDashboard();
         setSummary(res.summary);
+        setRiskDistribution(res.risk_distribution || []);
         setGradeBreakdown(res.grade_breakdown || []);
-      } else if (active === 'INCIDENTS') {
+      } else {
         const res = await api.principal.getIncidents();
         setIncidents(res.incidents || []);
       }
     } catch (err) {
-      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading Principal oversight data.');
+      onErrorRef.current(
+        err instanceof Error ? err.message : 'Failed loading Principal oversight data.'
+      );
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadTab(tab);
+      void loadView(activeView, false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [tab, loadTab]);
+  }, [activeView, loadView]);
 
   const handleDecide = async (id: number) => {
     const decision = decisionMap[id]?.trim();
     if (!decision) {
-      onError('Enter the formal institutional sanction / resolution decision.');
+      onError('Enter the formal institutional sanction or resolution decision.');
       return;
     }
+    setSubmittingId(id);
     try {
       await api.principal.decideIncident(id, {
         principal_decision: decision,
         parent_contacted: true,
       });
       onSuccess('Formal Major Incident decision recorded and resolved.');
-      await loadTab('INCIDENTS');
+      await loadView('INCIDENTS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed recording decision.');
+    } finally {
+      setSubmittingId(null);
     }
   };
 
+  const schoolName = settings.school_name || 'University of the Philippines Integrated School';
+  const schoolShort = settings.school_short_name || 'UPIS';
+  const academicYear = settings.academic_year || '2026-2027';
+
+  const riskCountsByTier = riskDistribution.reduce<Record<string, number>>((acc, item) => {
+    acc[item.risk_level] = item.count;
+    return acc;
+  }, {});
+  const totalRiskEvaluated = (['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const).reduce(
+    (sum, tier) => sum + (riskCountsByTier[tier] || 0),
+    0
+  );
+
   return (
     <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
-      {/* Header */}
-      <div className="relative overflow-hidden rounded-2xl border border-amber-200/80 bg-gradient-to-r from-white via-amber-50/50 to-slate-50 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-slate-900">Office of the Principal — Institutional Oversight</h1>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-              <Lock className="w-3 h-3" /> Aggregate Only (Option A RBAC)
-            </span>
+      {/* Header Banner */}
+      <div className="duo-card overflow-hidden">
+        <div className="bg-gradient-to-r from-[var(--up-gold-soft)] via-white to-[var(--up-maroon-soft)] p-6 sm:p-7 flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-[var(--up-maroon)] border-2 border-[var(--up-maroon-lip)] flex items-center justify-center text-white shrink-0 shadow-xs">
+              {activeView === 'INCIDENTS' ? (
+                <Gavel className="w-7 h-7 text-[var(--up-gold)]" />
+              ) : (
+                <ShieldCheck className="w-7 h-7 text-[var(--up-gold)]" />
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl font-extrabold text-[var(--ink)] tracking-tight">
+                  {activeView === 'INCIDENTS'
+                    ? 'Major Sanction Approvals'
+                    : 'Office of the Principal — School Overview'}
+                </h1>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-2 border-[var(--up-gold)]">
+                  <Lock className="w-4 h-4" />
+                  Aggregate School Overview (Privacy Protected)
+                </span>
+              </div>
+              <p className="text-base text-[var(--ink-muted)] leading-relaxed">
+                {schoolName} ({schoolShort} · {academicYear}) — Zero student clinical counseling notes on oversight dashboards.
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Zero student clinical PII on dashboards/reports · Major Formal Incident Final Sanction Docket
-          </p>
-        </div>
 
-        <nav className="flex flex-wrap gap-2">
-          {[
-            { id: 'OVERVIEW' as Tab, label: 'Aggregate KPIs', icon: ShieldCheck },
-            { id: 'INCIDENTS' as Tab, label: `Major Sanctions Docket (${summary?.incidents_awaiting_decision ?? 0})`, icon: Gavel },
-            { id: 'REPORTS' as Tab, label: 'Aggregate Reports', icon: BarChart3 },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-                  tab === item.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+          <button
+            type="button"
+            onClick={() => void loadView(activeView, true)}
+            disabled={refreshing}
+            className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2.5 text-base shrink-0"
+          >
+            <RefreshCw className={`w-5 h-5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
-      {tab === 'OVERVIEW' && summary && (
+      {/* OVERVIEW */}
+      {activeView === 'OVERVIEW' && summary && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-[11px] font-semibold text-slate-500 uppercase">Enrolled Active Students</div>
-              <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">{summary.active_students}</div>
-              <div className="text-[11px] text-emerald-700 mt-1">Consent Given: {summary.consents_given} · Pending: {summary.consents_pending}</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            <div className="duo-card p-6 space-y-2 border-l-8 border-l-[var(--up-green)]">
+              <div className="text-[13px] font-extrabold uppercase tracking-wider text-[var(--ink-muted)]">
+                Enrolled Active Students
+              </div>
+              <div className="text-3xl font-black tabular-nums text-[var(--ink)]">
+                {summary.active_students}
+              </div>
+              <div className="text-[14px] font-bold text-[var(--up-green)]">
+                Consent Given: {summary.consents_given} · Pending: {summary.consents_pending}
+              </div>
             </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-[11px] font-semibold text-slate-500 uppercase">30-Day Logged Absences</div>
-              <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">{summary.absences_last_30_days}</div>
-              <div className="text-[11px] text-slate-500 mt-1">School-wide attendance volume</div>
+
+            <div className="duo-card p-6 space-y-2 border-l-8 border-l-[var(--up-gold)]">
+              <div className="text-[13px] font-extrabold uppercase tracking-wider text-[var(--ink-muted)]">
+                30-Day Logged Absences
+              </div>
+              <div className="text-3xl font-black tabular-nums text-[var(--ink)]">
+                {summary.absences_last_30_days}
+              </div>
+              <div className="text-[14px] font-semibold text-[var(--ink-muted)]">
+                School-wide attendance volume
+              </div>
             </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-[11px] font-semibold text-slate-500 uppercase">Informal Concerns Volume</div>
-              <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1">{summary.open_concerns + summary.resolved_concerns}</div>
-              <div className="text-[11px] text-slate-500 mt-1">Open: {summary.open_concerns} · Resolved: {summary.resolved_concerns}</div>
+
+            <div className="duo-card p-6 space-y-2 border-l-8 border-l-stone-400">
+              <div className="text-[13px] font-extrabold uppercase tracking-wider text-[var(--ink-muted)]">
+                Informal Concerns Volume
+              </div>
+              <div className="text-3xl font-black tabular-nums text-[var(--ink)]">
+                {summary.open_concerns + summary.resolved_concerns}
+              </div>
+              <div className="text-[14px] font-semibold text-[var(--ink-muted)]">
+                Open: {summary.open_concerns} · Resolved: {summary.resolved_concerns}
+              </div>
             </div>
-            <div className="bg-rose-50 rounded-xl border border-rose-200 p-4">
-              <div className="text-[11px] font-bold text-rose-800 uppercase">Awaiting Principal Action</div>
-              <div className="text-2xl font-bold tabular-nums text-rose-900 mt-1">{summary.incidents_awaiting_decision}</div>
-              <div className="text-[11px] text-rose-700 mt-1">
-                Major: {summary.incidents_major_total} · Minor: {summary.incidents_minor_total} · SLA Overdue: {summary.incidents_sla_overdue}
+
+            <div className="duo-card p-6 space-y-2 bg-[var(--up-maroon-soft)] border-[var(--up-maroon-border)] border-l-8 border-l-[var(--up-maroon)]">
+              <div className="text-[13px] font-extrabold uppercase tracking-wider text-[var(--up-maroon)]">
+                Awaiting Principal Action
+              </div>
+              <div className="text-3xl font-black tabular-nums text-[var(--up-maroon)]">
+                {summary.incidents_awaiting_decision}
+              </div>
+              <div className="text-[14px] font-bold text-[var(--up-maroon)]">
+                Major: {summary.incidents_major_total} · Minor: {summary.incidents_minor_total} · SLA Overdue:{' '}
+                {summary.incidents_sla_overdue}
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900 mb-3">Aggregate Grade &amp; Section Wellness Distribution (No Student PII)</h2>
-            <table className="w-full text-xs">
-              <thead className="text-slate-500 border-b border-slate-200">
-                <tr>
-                  <th className="py-2 text-left">Grade Level</th>
-                  <th className="py-2 text-left">Section</th>
-                  <th className="py-2 text-left">Risk Tier</th>
-                  <th className="py-2 text-right">Headcount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {gradeBreakdown.map((r, i) => (
-                  <tr key={i}>
-                    <td className="py-2 font-semibold text-slate-900">Grade {r.grade_level}</td>
-                    <td className="py-2">{r.section_name}</td>
-                    <td className="py-2 font-semibold">{r.risk_level}</td>
-                    <td className="py-2 text-right font-bold tabular-nums">{r.count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {/* Risk Distribution Strip */}
+          <div className="duo-card p-6 sm:p-7 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Aggregate Student Wellness Distribution
+              </h2>
+              <span className="text-base font-bold text-[var(--ink-muted)] tabular-nums">
+                Evaluated Students: {totalRiskEvaluated}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const).map((tier) => {
+                const count = riskCountsByTier[tier] || 0;
+                const pct =
+                  totalRiskEvaluated > 0 ? Math.round((count / totalRiskEvaluated) * 100) : 0;
+                return (
+                  <div
+                    key={tier}
+                    className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-4 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                          RISK_BADGE_MAP[tier]
+                        }`}
+                      >
+                        {tier}
+                      </span>
+                      <span className="text-[14px] font-extrabold tabular-nums text-[var(--ink-muted)]">
+                        {pct}%
+                      </span>
+                    </div>
+                    <div className="text-2xl font-black tabular-nums text-[var(--ink)]">
+                      {count}
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-white border border-[var(--border)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${RISK_BAR_MAP[tier]}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Grade & Section Table */}
+          <div className="duo-card p-6 sm:p-7 space-y-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Aggregate Grade &amp; Section Wellness Breakdown
+              </h2>
+              <p className="text-base text-[var(--ink-muted)]">
+                Headcounts grouped strictly by grade level, section, and risk tier with zero personal identifiers.
+              </p>
+            </div>
+
+            {gradeBreakdown.length === 0 ? (
+              <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-6 text-base text-[var(--ink-muted)]">
+                No active student section breakdown records available yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border-2 border-[var(--border)]">
+                <table className="w-full text-base">
+                  <thead className="bg-[var(--canvas)] border-b-2 border-[var(--border)]">
+                    <tr>
+                      <th className="py-4 px-4 text-left">Grade Level</th>
+                      <th className="py-4 px-4 text-left">Section</th>
+                      <th className="py-4 px-4 text-left">Risk Tier</th>
+                      <th className="py-4 px-4 text-right">Headcount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {gradeBreakdown.map((r, i) => (
+                      <tr key={i} className="hover:bg-[var(--canvas)]/60">
+                        <td className="py-4 px-4 font-extrabold text-[var(--ink)]">
+                          Grade {r.grade_level}
+                        </td>
+                        <td className="py-4 px-4 font-semibold text-[var(--ink)]">
+                          {r.section_name}
+                        </td>
+                        <td className="py-4 px-4">
+                          <span
+                            className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                              RISK_BADGE_MAP[r.risk_level] ||
+                              'bg-stone-100 text-stone-800 border-stone-300'
+                            }`}
+                          >
+                            {r.risk_level}
+                          </span>
+                        </td>
+                        <td className="py-4 px-4 text-right font-black tabular-nums text-[var(--ink)]">
+                          {r.count}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {tab === 'INCIDENTS' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+      {/* MAJOR FORMAL INCIDENTS */}
+      {activeView === 'INCIDENTS' && (
+        <div className="duo-card p-6 sm:p-7 space-y-5">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">Major Formal Incident Decision Workbench (PMP Sec. 5.10)</h2>
-            <p className="text-xs text-slate-500">
+            <h2 className="text-xl font-extrabold text-[var(--ink)]">
+              Major Formal Incident Decision Workbench
+            </h2>
+            <p className="text-base text-[var(--ink-muted)] mt-1">
               Subject student identification is presented solely on escalated Major formal incidents requiring Principal resolution.
             </p>
           </div>
 
           {incidents.length === 0 ? (
-            <p className="text-xs text-slate-400">No Major formal incidents in the Principal review queue.</p>
+            <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-base font-semibold text-[var(--ink-muted)]">
+              No Major formal incidents in the Principal review queue.
+            </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-5">
               {incidents.map((inc) => (
-                <div key={inc.id} className="rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-slate-900">{inc.reference_code}</span>
-                      <span className="font-bold text-sm text-slate-900">{inc.title}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                <div
+                  key={inc.id}
+                  className="rounded-2xl border-2 border-[var(--border)] bg-white p-6 space-y-4 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="px-3 py-1 rounded-xl bg-[var(--canvas)] border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                        {inc.reference_code}
+                      </span>
+                      <h3 className="text-xl font-extrabold text-[var(--ink)]">{inc.title}</h3>
+                      <span className="inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border border-[var(--up-maroon-border)]">
                         {inc.status}
                       </span>
                     </div>
-                    <span className={`font-semibold tabular-nums ${inc.is_overdue ? 'text-rose-600' : 'text-slate-600'}`}>
+
+                    <span
+                      className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold tabular-nums border ${
+                        inc.is_overdue
+                          ? 'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]'
+                          : 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]'
+                      }`}
+                    >
                       {inc.working_days_remaining} working days SLA remaining
                     </span>
                   </div>
 
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+                  <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-5 space-y-2.5 text-base text-[var(--ink)]">
                     <div>
-                      <strong>Subject Student:</strong>{' '}
+                      <strong className="font-extrabold">Subject Student:</strong>{' '}
                       {inc.student
-                        ? `${inc.student.first_name} ${inc.student.last_name} (${inc.student.student_profile?.student_id_number || ''} · Grade ${inc.grade_level})`
+                        ? `${inc.student.first_name} ${inc.student.last_name} (${
+                            inc.student.student_profile?.student_id_number || 'ID Unassigned'
+                          } · Grade ${inc.grade_level})`
                         : `Grade ${inc.grade_level}`}
                     </div>
-                    <div><strong>Incident Description:</strong> {inc.description}</div>
-                    {inc.glc_notes && <div><strong>GLC Assessment:</strong> {inc.glc_notes}</div>}
+                    <div>
+                      <strong className="font-extrabold">Incident Description:</strong>{' '}
+                      {inc.description}
+                    </div>
+                    {inc.glc_notes && (
+                      <div>
+                        <strong className="font-extrabold">GLC Assessment:</strong> {inc.glc_notes}
+                      </div>
+                    )}
                     {inc.swc_recommendation && (
-                      <div className="text-indigo-900"><strong>SWC Recommendation:</strong> {inc.swc_recommendation}</div>
+                      <div className="rounded-xl bg-[var(--up-gold-soft)] border border-[var(--up-gold)] px-4 py-3 text-[var(--up-gold-ink)]">
+                        <strong className="font-extrabold">SWC Recommendation:</strong>{' '}
+                        {inc.swc_recommendation}
+                      </div>
                     )}
                   </div>
 
                   {inc.status === 'PRINCIPAL_REVIEW' ? (
-                    <div className="space-y-2 pt-1">
+                    <div className="space-y-3 pt-1">
+                      <label
+                        htmlFor={`principal-decision-${inc.id}`}
+                        className="block text-base font-extrabold text-[var(--ink)]"
+                      >
+                        Official Principal Decision &amp; Sanction Resolution
+                      </label>
                       <textarea
-                        rows={2}
+                        id={`principal-decision-${inc.id}`}
+                        rows={3}
                         value={decisionMap[inc.id] || ''}
-                        onChange={(e) => setDecisionMap((p) => ({ ...p, [inc.id]: e.target.value }))}
+                        onChange={(e) =>
+                          setDecisionMap((p) => ({ ...p, [inc.id]: e.target.value }))
+                        }
                         placeholder="Enter official Principal decision, sanction, or restorative resolution..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                        className="w-full min-h-[96px] px-4 py-3 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
                       />
                       <button
                         type="button"
+                        disabled={submittingId === inc.id}
                         onClick={() => void handleDecide(inc.id)}
-                        className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer"
+                        className="duo-btn duo-btn-maroon min-h-[48px] px-6 py-3 text-base"
                       >
-                        Issue Final Decision &amp; Close Formal Incident
+                        <Gavel className="w-5 h-5" />
+                        <span>
+                          {submittingId === inc.id
+                            ? 'Recording Decision...'
+                            : 'Issue Final Decision & Close Formal Incident'}
+                        </span>
                       </button>
                     </div>
                   ) : (
                     inc.principal_decision && (
-                      <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 text-emerald-900">
-                        <strong>Final Principal Decision:</strong> {inc.principal_decision}
+                      <div className="rounded-2xl bg-[var(--up-green-soft)] border-2 border-[var(--up-green-border)] p-4 text-base text-[var(--up-green)]">
+                        <strong className="font-extrabold">Final Principal Decision:</strong>{' '}
+                        {inc.principal_decision}
                       </div>
                     )
                   )}
@@ -240,8 +448,6 @@ export function PrincipalPortal({ onSuccess, onError }: PrincipalPortalProps) {
           )}
         </div>
       )}
-
-      {tab === 'REPORTS' && <ReportsPanel onError={onError} />}
     </div>
   );
 }
