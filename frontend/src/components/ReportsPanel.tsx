@@ -85,7 +85,7 @@ export function ReportsPanel({ onError }: ReportsPanelProps) {
     }
   };
 
-  const schoolShort = settings.school_short_name || 'UPIS';
+  const schoolShort = settings.school_short_name || 'Campus';
   const academicYear = settings.academic_year || '2026-2027';
 
   if (loading && !data) {

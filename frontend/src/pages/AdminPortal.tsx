@@ -146,16 +146,16 @@ const SECTION_HEADER_META: Record<
   },
 };
 
-function createInitialBuilderRows(schoolShort: string, yearPrefix: string): BuilderRow[] {
+function createInitialBuilderRows(idPrefix: string, yearPrefix: string): BuilderRow[] {
   return [
     {
-      student_id_number: `${schoolShort}-${yearPrefix}-701`,
-      email: 'student.new7@sentinel.edu',
-      first_name: 'Marco',
-      last_name: 'Reyes',
+      student_id_number: `${idPrefix}-${yearPrefix}-001`,
+      email: 'student@school.edu',
+      first_name: 'First',
+      last_name: 'Last',
       grade_level: 7,
       section_name: 'Sapphire',
-      adviser_email: 'adviser.cruz@sentinel.edu',
+      adviser_email: 'adviser@school.edu',
     },
   ];
 }
@@ -210,8 +210,9 @@ export function AdminPortal({
   onError,
 }: AdminPortalProps) {
   const { settings, refreshSettings } = useSettings();
-  const schoolName = settings.school_name || 'University of the Philippines Integrated School';
-  const schoolShort = settings.school_short_name || 'UPIS';
+  const schoolName = settings.school_name || 'Institution';
+  const schoolShort = settings.school_short_name || 'Campus';
+  const idPrefix = settings.school_short_name || 'STU';
   const academicYear = settings.academic_year || '2026-2027';
   const yearPrefix = academicYear.split('-')[1] || academicYear.slice(0, 4) || '2027';
 
@@ -252,14 +253,14 @@ export function AdminPortal({
 
   const [csvMode, setCsvMode] = useState<'BUILDER' | 'RAW'>('BUILDER');
   const [builderRows, setBuilderRows] = useState<BuilderRow[]>(() =>
-    createInitialBuilderRows(schoolShort, yearPrefix)
+    createInitialBuilderRows(idPrefix, yearPrefix)
   );
   const [showFormatGuide, setShowFormatGuide] = useState(true);
   const [csvScope, setCsvScope] = useState<'WHOLE_SCHOOL' | 'SPECIFIC_GRADE'>('WHOLE_SCHOOL');
   const [csvTargetGrade, setCsvTargetGrade] = useState(7);
   const [csvYearOverride, setCsvYearOverride] = useState<string | null>(null);
   const [csvText, setCsvText] = useState(() =>
-    rowsToCSV(createInitialBuilderRows(schoolShort, yearPrefix))
+    rowsToCSV(createInitialBuilderRows(idPrefix, yearPrefix))
   );
   const [csvPreview, setCsvPreview] = useState<{
     scope: string;
@@ -535,8 +536,8 @@ export function AdminPortal({
   const handleDownloadSampleCSV = () => {
     const sample =
       'student_id_number,email,first_name,last_name,grade_level,section_name,adviser_email\n' +
-      `${schoolShort}-${yearPrefix}-701,student.new7@sentinel.edu,Marco,Reyes,7,Sapphire,adviser.cruz@sentinel.edu\n` +
-      `${schoolShort}-2026-901,student.juan@sentinel.edu,Juan,Dela Cruz,10,Ruby,adviser.delrosario@sentinel.edu\n`;
+      `${idPrefix}-${yearPrefix}-001,student1@school.edu,First,Last,7,Sapphire,adviser1@school.edu\n` +
+      `${idPrefix}-${yearPrefix}-002,student2@school.edu,Learner,Sample,10,Ruby,adviser2@school.edu\n`;
     const blob = new Blob([sample], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -694,7 +695,7 @@ export function AdminPortal({
       if (typeof ev.target?.result === 'string') {
         const text = ev.target.result;
         setCsvText(text);
-        setBuilderRows(parseRawCSVToBuilder(text, createInitialBuilderRows(schoolShort, yearPrefix)));
+        setBuilderRows(parseRawCSVToBuilder(text, createInitialBuilderRows(idPrefix, yearPrefix)));
         setCsvPreview(null);
         onSuccess(`Loaded "${file.name}" into importer.`);
       }
@@ -840,7 +841,7 @@ export function AdminPortal({
                   required
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="name@sentinel.edu"
+                  placeholder="name@school.edu"
                   className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
                 />
               </div>
@@ -959,7 +960,7 @@ export function AdminPortal({
 
             {effectiveNewRole === 'TEACHER' && (
               <div className="rounded-2xl bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label className="flex items-center justify-between gap-3 text-base font-bold text-[var(--up-gold-ink)] cursor-pointer">
+                <label className="flex items-center justify-between gap-3 min-h-[48px] px-2 text-base font-bold text-[var(--up-gold-ink)] cursor-pointer">
                   <span className="flex items-center gap-2.5">
                     <input
                       type="checkbox"
@@ -982,7 +983,7 @@ export function AdminPortal({
                   )}
                 </label>
 
-                <label className="flex items-center justify-between gap-3 text-base font-bold text-[var(--up-gold-ink)] cursor-pointer">
+                <label className="flex items-center justify-between gap-3 min-h-[48px] px-2 text-base font-bold text-[var(--up-gold-ink)] cursor-pointer">
                   <span className="flex items-center gap-2.5">
                     <input
                       type="checkbox"
@@ -1127,7 +1128,7 @@ export function AdminPortal({
                                 type="button"
                                 disabled={isLockedRow}
                                 onClick={() => void handleToggleTeacherFlag(u, 'GLC')}
-                                className={`duo-btn min-h-[48px] px-3.5 py-2 text-[14px] ${
+                                className={`duo-btn min-h-[48px] px-3.5 py-2 text-base ${
                                   u.is_glc ? 'duo-btn-green' : 'duo-btn-outline'
                                 }`}
                               >
@@ -1137,7 +1138,7 @@ export function AdminPortal({
                                 type="button"
                                 disabled={isLockedRow}
                                 onClick={() => void handleToggleTeacherFlag(u, 'SWC')}
-                                className={`duo-btn min-h-[48px] px-3.5 py-2 text-[14px] ${
+                                className={`duo-btn min-h-[48px] px-3.5 py-2 text-base ${
                                   u.is_swc_member ? 'duo-btn-maroon' : 'duo-btn-outline'
                                 }`}
                               >
@@ -1185,7 +1186,7 @@ export function AdminPortal({
                                   ? 'TOTP MFA is not currently enrolled'
                                   : 'Reset TOTP MFA enrollment'
                               }
-                              className="duo-btn duo-btn-outline min-h-[48px] px-3.5 py-2 text-[14px]"
+                              className="duo-btn duo-btn-outline min-h-[48px] px-3.5 py-2 text-base"
                             >
                               <KeyRound className="w-4 h-4" />
                               <span>Reset MFA</span>
@@ -1202,7 +1203,7 @@ export function AdminPortal({
                                   ? 'Deactivate account'
                                   : 'Activate account'
                               }
-                              className={`duo-btn min-h-[48px] px-4 py-2 text-[14px] ${
+                              className={`duo-btn min-h-[48px] px-4 py-2 text-base ${
                                 u.is_active ? 'duo-btn-outline' : 'duo-btn-green'
                               }`}
                             >
@@ -1549,8 +1550,8 @@ export function AdminPortal({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[14px] text-[var(--ink)]">
                     <div>
-                      <strong>1. student_id_number:</strong> Permanent ID (e.g., {schoolShort}-
-                      {yearPrefix}-701)
+                      <strong>1. student_id_number:</strong> Permanent ID (e.g., {idPrefix}-
+                      {yearPrefix}-001)
                     </div>
                     <div>
                       <strong>2. email:</strong> Google Workspace email
@@ -1679,7 +1680,7 @@ export function AdminPortal({
                                 next[idx] = { ...row, student_id_number: e.target.value };
                                 updateBuilderRows(next);
                               }}
-                              placeholder={`${schoolShort}-${yearPrefix}-701`}
+                              placeholder={`${idPrefix}-${yearPrefix}-001`}
                               className="w-40 min-h-[48px] px-3 py-2 rounded-xl border-2 border-[var(--border)] bg-white font-mono text-base"
                             />
                           </td>
@@ -1692,7 +1693,7 @@ export function AdminPortal({
                                 next[idx] = { ...row, email: e.target.value };
                                 updateBuilderRows(next);
                               }}
-                              placeholder="student@sentinel.edu"
+                              placeholder="student@school.edu"
                               className="w-56 min-h-[48px] px-3 py-2 rounded-xl border-2 border-[var(--border)] bg-white text-base"
                             />
                           </td>

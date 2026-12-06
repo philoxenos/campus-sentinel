@@ -116,8 +116,8 @@ export function PrincipalPortal({
     }
   };
 
-  const schoolName = settings.school_name || 'University of the Philippines Integrated School';
-  const schoolShort = settings.school_short_name || 'UPIS';
+  const schoolName = settings.school_name || 'Institution';
+  const schoolShort = settings.school_short_name || 'Campus';
   const academicYear = settings.academic_year || '2026-2027';
 
   const riskCountsByTier = riskDistribution.reduce<Record<string, number>>((acc, item) => {
