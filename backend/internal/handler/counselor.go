@@ -259,6 +259,21 @@ func GetCounselorVentInbox(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"threads": out})
 }
 
+func verifyCounselorStudentAccess(u model.User, studentID uint) (*model.User, int, string) {
+	student, err := loadStudentWithClass(studentID)
+	if err != nil {
+		return nil, http.StatusNotFound, "Student not found"
+	}
+	grade := 0
+	if student.StudentProfile != nil && student.StudentProfile.Class != nil {
+		grade = student.StudentProfile.Class.GradeLevel
+	}
+	if !counselorCanAccessGrade(u, grade) {
+		return nil, http.StatusForbidden, "Student belongs to a grade level outside your counselor grade-pair assignment"
+	}
+	return student, http.StatusOK, ""
+}
+
 func ReviewVentEntry(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	idInt, err := strconv.Atoi(c.Param("id"))
@@ -269,6 +284,10 @@ func ReviewVentEntry(c *gin.Context) {
 	var entry model.VentEntry
 	if err := database.DB.First(&entry, idInt).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Vent entry not found"})
+		return
+	}
+	if _, statusCode, errMsg := verifyCounselorStudentAccess(u, entry.StudentID); errMsg != "" {
+		c.JSON(statusCode, gin.H{"error": errMsg})
 		return
 	}
 	now := time.Now()
@@ -298,6 +317,10 @@ func ReplyVentThread(c *gin.Context) {
 	var thread model.VentThread
 	if err := database.DB.First(&thread, threadID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Vent thread not found"})
+		return
+	}
+	if _, statusCode, errMsg := verifyCounselorStudentAccess(u, thread.StudentID); errMsg != "" {
+		c.JSON(statusCode, gin.H{"error": errMsg})
 		return
 	}
 
@@ -539,6 +562,10 @@ func CreateCounselingCase(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Student, title, and confidential notes are required"})
+		return
+	}
+	if _, statusCode, errMsg := verifyCounselorStudentAccess(u, req.StudentID); errMsg != "" {
+		c.JSON(statusCode, gin.H{"error": errMsg})
 		return
 	}
 

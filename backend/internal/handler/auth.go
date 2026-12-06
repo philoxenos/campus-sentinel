@@ -225,6 +225,9 @@ func DemoSwitchUser(c *gin.Context) {
 		return
 	}
 
+	actor, _ := getCurrentUser(c)
+	superEmail := database.GetBootstrapSuperAdminEmail()
+
 	var req struct {
 		Email string `json:"email" binding:"required"`
 	}
@@ -247,13 +250,21 @@ func DemoSwitchUser(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Target demo user is inactive"})
 		return
 	}
+	if target.ID == actor.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Cannot impersonate your own active account"})
+		return
+	}
+	if model.HierarchyRank(actor, superEmail) <= model.HierarchyRank(target, superEmail) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You can only demo-switch to accounts strictly below your own hierarchy rank."})
+		return
+	}
 
 	tok, err := middleware.GenerateJWT(target)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed generating token"})
 		return
 	}
-	model.HydrateUserRBAC(&target, database.GetBootstrapSuperAdminEmail())
+	model.HydrateUserRBAC(&target, superEmail)
 	middleware.LogSecurityAudit(c, "DEMO_IMPERSONATE", "User", &target.ID, fmt.Sprintf(`{"target_email":"%s","role":"%s"}`, target.Email, target.Role))
 
 	c.JSON(http.StatusOK, gin.H{

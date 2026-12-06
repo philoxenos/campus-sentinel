@@ -394,6 +394,39 @@ func TestHierarchicalProvisioningCeilingOption1AAndRoleReset(t *testing.T) {
 		t.Fatalf("expected Principal (Rank 3) creating Principal (Rank 3) to return 403, got %d", wPeerPrin.Code)
 	}
 
+	// DemoSwitchUser rank ceiling: delegated admin_users on Principal (Rank 3) cannot impersonate ADMIN (Rank 4) or self -> 403
+	t.Setenv("DEMO_MODE", "true")
+	for _, targetEmail := range []string{"admin@sentinel.edu", "principal@sentinel.edu"} {
+		swBody, _ := json.Marshal(map[string]string{"email": targetEmail})
+		reqSw := httptest.NewRequest(http.MethodPost, "/api/auth/demo-switch", bytes.NewReader(swBody))
+		reqSw.Header.Set("Authorization", "Bearer "+principalTok)
+		reqSw.Header.Set("Content-Type", "application/json")
+		wSw := httptest.NewRecorder()
+		r.ServeHTTP(wSw, reqSw)
+		if wSw.Code != http.StatusForbidden {
+			t.Fatalf("expected Principal (Rank 3) demo-switch to %s to return 403, got %d (%s)", targetEmail, wSw.Code, wSw.Body.String())
+		}
+	}
+	// Admin (Rank 4) cannot demo-switch to self -> 403, CAN demo-switch to Counselor (Rank 2) -> 200
+	selfSwBody, _ := json.Marshal(map[string]string{"email": "admin@sentinel.edu"})
+	reqSelfSw := httptest.NewRequest(http.MethodPost, "/api/auth/demo-switch", bytes.NewReader(selfSwBody))
+	reqSelfSw.Header.Set("Authorization", "Bearer "+adminTok)
+	reqSelfSw.Header.Set("Content-Type", "application/json")
+	wSelfSw := httptest.NewRecorder()
+	r.ServeHTTP(wSelfSw, reqSelfSw)
+	if wSelfSw.Code != http.StatusForbidden {
+		t.Fatalf("expected Admin demo-switch to self to return 403, got %d", wSelfSw.Code)
+	}
+	lowerSwBody, _ := json.Marshal(map[string]string{"email": "counselor.santos@sentinel.edu"})
+	reqLowerSw := httptest.NewRequest(http.MethodPost, "/api/auth/demo-switch", bytes.NewReader(lowerSwBody))
+	reqLowerSw.Header.Set("Authorization", "Bearer "+adminTok)
+	reqLowerSw.Header.Set("Content-Type", "application/json")
+	wLowerSw := httptest.NewRecorder()
+	r.ServeHTTP(wLowerSw, reqLowerSw)
+	if wLowerSw.Code != http.StatusOK {
+		t.Fatalf("expected Admin demo-switch to Counselor to succeed 200, got %d (%s)", wLowerSw.Code, wLowerSw.Body.String())
+	}
+
 	// 2. Option 1A: ADMIN (Rank 4) CANNOT promote Principal -> ADMIN -> 403
 	promoteBody, _ := json.Marshal(map[string]interface{}{"role": "ADMIN"})
 	reqPromoteBlocked := httptest.NewRequest(http.MethodPatch, "/api/admin/users/"+uintToStr(principalUser.ID)+"/role", bytes.NewReader(promoteBody))
@@ -744,5 +777,135 @@ func TestHierarchicalPermissionMatrixAndPIIRedaction(t *testing.T) {
 	db.Model(&model.SecurityAuditLog{}).Where("action_type = ?", "RBAC_PERMISSIONS_UPDATED").Count(&auditCount)
 	if auditCount == 0 {
 		t.Fatalf("expected RBAC_PERMISSIONS_UPDATED SecurityAuditLog entries to be recorded")
+	}
+}
+
+func TestCounselorDirectWriteEndpointsEnforceStudentRoleAndGradeScope(t *testing.T) {
+	r, db := setupHandlerTestRouter(t, nil)
+	adminTok, adminUser := makeJWT(t, db, "admin@sentinel.edu")
+	counselor78Tok, _ := makeJWT(t, db, "counselor.lim@sentinel.edu")   // Grades 7-8
+	counselor910Tok, _ := makeJWT(t, db, "counselor.santos@sentinel.edu") // Grades 9-10
+	_, miguel := makeJWT(t, db, "student.miguel@sentinel.edu")            // Grade 9 student
+
+	// Create an Admin Vent entry (creates Admin VentThread + VentEntry under Option 2A)
+	adminVentBody, _ := json.Marshal(map[string]string{"content": "Admin private reflection entry"})
+	reqAdminVent := httptest.NewRequest(http.MethodPost, "/api/vent", bytes.NewReader(adminVentBody))
+	reqAdminVent.Header.Set("Authorization", "Bearer "+adminTok)
+	reqAdminVent.Header.Set("Content-Type", "application/json")
+	wAdminVent := httptest.NewRecorder()
+	r.ServeHTTP(wAdminVent, reqAdminVent)
+	if wAdminVent.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating Admin vent entry, got %d", wAdminVent.Code)
+	}
+
+	var adminThread model.VentThread
+	if err := db.Where("student_id = ?", adminUser.ID).First(&adminThread).Error; err != nil {
+		t.Fatalf("expected Admin vent thread to exist: %v", err)
+	}
+	var adminEntry model.VentEntry
+	if err := db.Where("thread_id = ?", adminThread.ID).First(&adminEntry).Error; err != nil {
+		t.Fatalf("expected Admin vent entry to exist: %v", err)
+	}
+
+	var miguelThread model.VentThread
+	if err := db.Where("student_id = ?", miguel.ID).First(&miguelThread).Error; err != nil {
+		t.Fatalf("expected seeded Miguel vent thread to exist: %v", err)
+	}
+	var miguelEntry model.VentEntry
+	if err := db.Where("thread_id = ? AND sender_id = ?", miguelThread.ID, miguel.ID).First(&miguelEntry).Error; err != nil {
+		t.Fatalf("expected seeded Miguel vent entry to exist: %v", err)
+	}
+
+	replyBody, _ := json.Marshal(map[string]string{"content": "Follow-up message"})
+	nonStudentCaseBody, _ := json.Marshal(map[string]interface{}{
+		"student_id":         adminUser.ID,
+		"case_title":         "Invalid non-student case",
+		"confidential_notes": "Should be rejected",
+	})
+	miguelCaseBody, _ := json.Marshal(map[string]interface{}{
+		"student_id":         miguel.ID,
+		"case_title":         "Grade 9 check-in",
+		"confidential_notes": "Initial intake notes",
+	})
+
+	// 1. Counselor targeting non-student VentEntry, VentThread, or CreateCounselingCase -> 404
+	reqRevNonStd := httptest.NewRequest(http.MethodPost, "/api/counselor/vent/entries/"+uintToStr(adminEntry.ID)+"/review", nil)
+	reqRevNonStd.Header.Set("Authorization", "Bearer "+counselor910Tok)
+	wRevNonStd := httptest.NewRecorder()
+	r.ServeHTTP(wRevNonStd, reqRevNonStd)
+	if wRevNonStd.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 reviewing non-student vent entry, got %d (%s)", wRevNonStd.Code, wRevNonStd.Body.String())
+	}
+
+	reqRepNonStd := httptest.NewRequest(http.MethodPost, "/api/counselor/vent/"+uintToStr(adminThread.ID)+"/reply", bytes.NewReader(replyBody))
+	reqRepNonStd.Header.Set("Authorization", "Bearer "+counselor910Tok)
+	reqRepNonStd.Header.Set("Content-Type", "application/json")
+	wRepNonStd := httptest.NewRecorder()
+	r.ServeHTTP(wRepNonStd, reqRepNonStd)
+	if wRepNonStd.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 replying to non-student vent thread, got %d (%s)", wRepNonStd.Code, wRepNonStd.Body.String())
+	}
+
+	reqCaseNonStd := httptest.NewRequest(http.MethodPost, "/api/counselor/cases", bytes.NewReader(nonStudentCaseBody))
+	reqCaseNonStd.Header.Set("Authorization", "Bearer "+counselor910Tok)
+	reqCaseNonStd.Header.Set("Content-Type", "application/json")
+	wCaseNonStd := httptest.NewRecorder()
+	r.ServeHTTP(wCaseNonStd, reqCaseNonStd)
+	if wCaseNonStd.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 creating counseling case for non-student user, got %d (%s)", wCaseNonStd.Code, wCaseNonStd.Body.String())
+	}
+
+	// 2. Counselor (Grades 7-8) targeting out-of-scope Grade 9 student on all 3 direct-ID write endpoints -> 403
+	reqRevOut := httptest.NewRequest(http.MethodPost, "/api/counselor/vent/entries/"+uintToStr(miguelEntry.ID)+"/review", nil)
+	reqRevOut.Header.Set("Authorization", "Bearer "+counselor78Tok)
+	wRevOut := httptest.NewRecorder()
+	r.ServeHTTP(wRevOut, reqRevOut)
+	if wRevOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Grades 7-8 counselor reviews Grade 9 vent entry, got %d (%s)", wRevOut.Code, wRevOut.Body.String())
+	}
+
+	reqRepOut := httptest.NewRequest(http.MethodPost, "/api/counselor/vent/"+uintToStr(miguelThread.ID)+"/reply", bytes.NewReader(replyBody))
+	reqRepOut.Header.Set("Authorization", "Bearer "+counselor78Tok)
+	reqRepOut.Header.Set("Content-Type", "application/json")
+	wRepOut := httptest.NewRecorder()
+	r.ServeHTTP(wRepOut, reqRepOut)
+	if wRepOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Grades 7-8 counselor replies to Grade 9 vent thread, got %d (%s)", wRepOut.Code, wRepOut.Body.String())
+	}
+
+	reqCaseOut := httptest.NewRequest(http.MethodPost, "/api/counselor/cases", bytes.NewReader(miguelCaseBody))
+	reqCaseOut.Header.Set("Authorization", "Bearer "+counselor78Tok)
+	reqCaseOut.Header.Set("Content-Type", "application/json")
+	wCaseOut := httptest.NewRecorder()
+	r.ServeHTTP(wCaseOut, reqCaseOut)
+	if wCaseOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Grades 7-8 counselor creates case for Grade 9 student, got %d (%s)", wCaseOut.Code, wCaseOut.Body.String())
+	}
+
+	// 3. In-scope Counselor (Grades 9-10) succeeds on all 3 direct-ID write endpoints -> 200 / 201
+	reqRevIn := httptest.NewRequest(http.MethodPost, "/api/counselor/vent/entries/"+uintToStr(miguelEntry.ID)+"/review", nil)
+	reqRevIn.Header.Set("Authorization", "Bearer "+counselor910Tok)
+	wRevIn := httptest.NewRecorder()
+	r.ServeHTTP(wRevIn, reqRevIn)
+	if wRevIn.Code != http.StatusOK {
+		t.Fatalf("expected 200 when Grades 9-10 counselor reviews Grade 9 vent entry, got %d (%s)", wRevIn.Code, wRevIn.Body.String())
+	}
+
+	reqRepIn := httptest.NewRequest(http.MethodPost, "/api/counselor/vent/"+uintToStr(miguelThread.ID)+"/reply", bytes.NewReader(replyBody))
+	reqRepIn.Header.Set("Authorization", "Bearer "+counselor910Tok)
+	reqRepIn.Header.Set("Content-Type", "application/json")
+	wRepIn := httptest.NewRecorder()
+	r.ServeHTTP(wRepIn, reqRepIn)
+	if wRepIn.Code != http.StatusCreated {
+		t.Fatalf("expected 201 when Grades 9-10 counselor replies to Grade 9 vent thread, got %d (%s)", wRepIn.Code, wRepIn.Body.String())
+	}
+
+	reqCaseIn := httptest.NewRequest(http.MethodPost, "/api/counselor/cases", bytes.NewReader(miguelCaseBody))
+	reqCaseIn.Header.Set("Authorization", "Bearer "+counselor910Tok)
+	reqCaseIn.Header.Set("Content-Type", "application/json")
+	wCaseIn := httptest.NewRecorder()
+	r.ServeHTTP(wCaseIn, reqCaseIn)
+	if wCaseIn.Code != http.StatusCreated {
+		t.Fatalf("expected 201 when Grades 9-10 counselor creates case for Grade 9 student, got %d (%s)", wCaseIn.Code, wCaseIn.Body.String())
 	}
 }
