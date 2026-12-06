@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,16 +17,43 @@ import (
 	"gorm.io/gorm"
 )
 
+func stripPermissionOverrideKeys(rawJSON string, keys ...string) string {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" || len(keys) == 0 {
+		return trimmed
+	}
+	var parsed map[string]bool
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil || len(parsed) == 0 {
+		return ""
+	}
+	for _, k := range keys {
+		delete(parsed, k)
+	}
+	if len(parsed) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(parsed)
+	if err != nil {
+		return trimmed
+	}
+	return string(b)
+}
+
 func ListAdminUsers(c *gin.Context) {
+	superEmail := database.GetBootstrapSuperAdminEmail()
 	var users []model.User
 	database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").Order("role asc, last_name asc").Find(&users)
+	model.HydrateUsersRBAC(users, superEmail)
 	c.JSON(http.StatusOK, gin.H{
 		"users":             users,
-		"super_admin_email": database.GetBootstrapSuperAdminEmail(),
+		"super_admin_email": superEmail,
 	})
 }
 
 func CreateAdminUser(c *gin.Context) {
+	actor, _ := getCurrentUser(c)
+	superEmail := database.GetBootstrapSuperAdminEmail()
+
 	var req struct {
 		Email              string     `json:"email" binding:"required"`
 		FirstName          string     `json:"first_name" binding:"required"`
@@ -45,10 +73,17 @@ func CreateAdminUser(c *gin.Context) {
 		return
 	}
 	if !req.Role.IsValid() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Option A role"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role"})
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+
+	actorRank := model.HierarchyRank(actor, superEmail)
+	targetRank := model.HierarchyRank(model.User{Email: email, Role: req.Role}, superEmail)
+	if targetRank >= actorRank {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You can only provision accounts with roles strictly below your own hierarchy rank."})
+		return
+	}
 
 	u := model.User{
 		Email:              email,
@@ -98,11 +133,13 @@ func CreateAdminUser(c *gin.Context) {
 
 	middleware.LogSecurityAudit(c, "ADMIN_CREATE_USER", "User", &u.ID, fmt.Sprintf(`{"email":"%s","role":"%s"}`, u.Email, u.Role))
 	database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").First(&u, u.ID)
+	model.HydrateUserRBAC(&u, superEmail)
 	c.JSON(http.StatusCreated, gin.H{"user": u})
 }
 
 func UpdateAdminUserRoleFlags(c *gin.Context) {
 	actor, _ := getCurrentUser(c)
+	superEmail := database.GetBootstrapSuperAdminEmail()
 	idInt, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
@@ -111,6 +148,17 @@ func UpdateAdminUserRoleFlags(c *gin.Context) {
 	var target model.User
 	if err := database.DB.First(&target, idInt).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+
+	if target.ID == actor.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Cannot modify your own role or account flags"})
+		return
+	}
+	actorRank := model.HierarchyRank(actor, superEmail)
+	targetRank := model.HierarchyRank(target, superEmail)
+	if actorRank <= targetRank {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You can only modify accounts strictly below your own hierarchy rank."})
 		return
 	}
 
@@ -130,16 +178,20 @@ func UpdateAdminUserRoleFlags(c *gin.Context) {
 
 	if req.Role != "" {
 		if !req.Role.IsValid() {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Option A role"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid role"})
 			return
 		}
-		if target.ID == actor.ID && req.Role != model.RoleAdmin {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Cannot demote yourself from ADMIN"})
-			return
-		}
-		if strings.EqualFold(target.Email, database.GetBootstrapSuperAdminEmail()) && req.Role != model.RoleAdmin {
+		if strings.EqualFold(target.Email, superEmail) && req.Role != model.RoleAdmin {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Bootstrap Super Admin must remain ADMIN"})
 			return
+		}
+		newRoleRank := model.HierarchyRank(model.User{Email: target.Email, Role: req.Role}, superEmail)
+		if newRoleRank >= actorRank {
+			c.JSON(http.StatusForbidden, gin.H{"error": "You cannot promote a user to a role equal to or above your own hierarchy rank."})
+			return
+		}
+		if req.Role != target.Role {
+			target.PermissionsJSON = ""
 		}
 		target.Role = req.Role
 	}
@@ -155,10 +207,12 @@ func UpdateAdminUserRoleFlags(c *gin.Context) {
 	if target.Role == model.RoleTeacher {
 		if req.IsGLC != nil {
 			target.IsGLC = *req.IsGLC
+			target.PermissionsJSON = stripPermissionOverrideKeys(target.PermissionsJSON, "incident_glc")
 		}
 		target.GLCGradeLevel = req.GLCGradeLevel
 		if req.IsSWCMember != nil {
 			target.IsSWCMember = *req.IsSWCMember
+			target.PermissionsJSON = stripPermissionOverrideKeys(target.PermissionsJSON, "incident_swc")
 		}
 		target.SWCGradeLevel = req.SWCGradeLevel
 	} else {
@@ -180,11 +234,14 @@ func UpdateAdminUserRoleFlags(c *gin.Context) {
 		}
 	}
 	middleware.LogSecurityAudit(c, "ADMIN_UPDATE_ROLE_FLAGS", "User", &target.ID, fmt.Sprintf(`{"role":"%s","is_glc":%t,"is_swc":%t}`, target.Role, target.IsGLC, target.IsSWCMember))
+	database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").First(&target, target.ID)
+	model.HydrateUserRBAC(&target, superEmail)
 	c.JSON(http.StatusOK, gin.H{"user": target})
 }
 
 func UpdateAdminUserStatus(c *gin.Context) {
 	actor, _ := getCurrentUser(c)
+	superEmail := database.GetBootstrapSuperAdminEmail()
 	idInt, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
@@ -193,6 +250,14 @@ func UpdateAdminUserStatus(c *gin.Context) {
 	var target model.User
 	if err := database.DB.First(&target, idInt).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	if target.ID == actor.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Cannot modify your own active status"})
+		return
+	}
+	if model.HierarchyRank(actor, superEmail) <= model.HierarchyRank(target, superEmail) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You can only update status for accounts strictly below your own hierarchy rank."})
 		return
 	}
 	var req struct {
@@ -202,17 +267,17 @@ func UpdateAdminUserStatus(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "is_active boolean required"})
 		return
 	}
-	if target.ID == actor.ID && !req.IsActive {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Cannot deactivate your own active ADMIN session"})
-		return
-	}
 	target.IsActive = req.IsActive
 	database.DB.Save(&target)
 	middleware.LogSecurityAudit(c, "ADMIN_UPDATE_STATUS", "User", &target.ID, fmt.Sprintf(`{"is_active":%t}`, target.IsActive))
+	database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").First(&target, target.ID)
+	model.HydrateUserRBAC(&target, superEmail)
 	c.JSON(http.StatusOK, gin.H{"user": target})
 }
 
 func ResetAdminUserMFA(c *gin.Context) {
+	actor, _ := getCurrentUser(c)
+	superEmail := database.GetBootstrapSuperAdminEmail()
 	idInt, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
@@ -223,10 +288,20 @@ func ResetAdminUserMFA(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 		return
 	}
+	if target.ID == actor.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Cannot reset your own MFA configuration"})
+		return
+	}
+	if model.HierarchyRank(actor, superEmail) <= model.HierarchyRank(target, superEmail) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You can only reset MFA for accounts strictly below your own hierarchy rank."})
+		return
+	}
 	target.TOTPSecret = ""
 	target.TOTPEnabled = false
 	database.DB.Save(&target)
 	middleware.LogSecurityAudit(c, "ADMIN_RESET_MFA", "User", &target.ID, fmt.Sprintf(`{"email":"%s"}`, target.Email))
+	database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").First(&target, target.ID)
+	model.HydrateUserRBAC(&target, superEmail)
 	c.JSON(http.StatusOK, gin.H{"user": target})
 }
 
@@ -238,6 +313,7 @@ func ListAdminConsents(c *gin.Context) {
 		Where("role = ?", model.RoleStudent).
 		Order("last_name asc, first_name asc").
 		Find(&studentUsers)
+	model.HydrateUsersRBAC(studentUsers, database.GetBootstrapSuperAdminEmail())
 
 	out := make([]model.StudentProfile, 0, len(studentUsers))
 	for i := range studentUsers {

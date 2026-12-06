@@ -155,6 +155,7 @@ func GoogleAuth(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed issuing access token"})
 		return
 	}
+	model.HydrateUserRBAC(&user, database.GetBootstrapSuperAdminEmail())
 	middleware.LogSecurityAudit(c, "LOGIN_SUCCESS", "User", &user.ID, fmt.Sprintf(`{"email":"%s","role":"%s"}`, user.Email, user.Role))
 
 	c.JSON(http.StatusOK, gin.H{
@@ -209,6 +210,7 @@ func VerifyMFA(c *gin.Context) {
 		return
 	}
 
+	model.HydrateUserRBAC(&user, database.GetBootstrapSuperAdminEmail())
 	middleware.LogSecurityAudit(c, "LOGIN_MFA_SUCCESS", "User", &user.ID, fmt.Sprintf(`{"email":"%s"}`, user.Email))
 	c.JSON(http.StatusOK, gin.H{
 		"status": "OK",
@@ -251,6 +253,7 @@ func DemoSwitchUser(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed generating token"})
 		return
 	}
+	model.HydrateUserRBAC(&target, database.GetBootstrapSuperAdminEmail())
 	middleware.LogSecurityAudit(c, "DEMO_IMPERSONATE", "User", &target.ID, fmt.Sprintf(`{"target_email":"%s","role":"%s"}`, target.Email, target.Role))
 
 	c.JSON(http.StatusOK, gin.H{
@@ -263,6 +266,7 @@ func GetMe(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var full model.User
 	database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").First(&full, u.ID)
+	model.HydrateUserRBAC(&full, database.GetBootstrapSuperAdminEmail())
 	c.JSON(http.StatusOK, gin.H{"user": full})
 }
 
@@ -303,6 +307,7 @@ func UpdateProfile(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed saving profile"})
 		return
 	}
+	model.HydrateUserRBAC(&dbUser, database.GetBootstrapSuperAdminEmail())
 	middleware.LogSecurityAudit(c, "PROFILE_UPDATED", "User", &dbUser.ID, `{"profile_completed":true}`)
 	c.JSON(http.StatusOK, gin.H{"user": dbUser})
 }

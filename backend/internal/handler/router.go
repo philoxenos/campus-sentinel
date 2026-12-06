@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// BuildRouter mounts the complete Campus Sentinel Option A API surface and middleware boundaries.
+// BuildRouter mounts the Campus Sentinel API surface with capability-based RBAC middleware.
 func BuildRouter() *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
@@ -33,16 +33,16 @@ func BuildRouter() *gin.Engine {
 		auth.GET("/auth/me", GetMe)
 		auth.PUT("/auth/profile", UpdateProfile)
 		auth.POST("/auth/disclosures/accept", AcceptDisclosure)
-		auth.POST("/auth/demo-switch", middleware.RequireRole(model.RoleAdmin), DemoSwitchUser)
+		auth.POST("/auth/demo-switch", middleware.RequirePermission("admin_users"), DemoSwitchUser)
 
-		// Universal Daily Widget (available to all 5 roles)
+		// Universal Daily Widget (available to all authenticated users)
 		auth.GET("/daily-widget", GetDailyWidget)
 		auth.GET("/widget/daily", GetDailyWidget)
 		auth.POST("/daily-widget/respond", RespondDailyWidget)
 
-		// Minimal Student Directory Lookup (for Concerns, Observations, Formal Incidents)
+		// Minimal Student Directory Lookup (for Concerns, Observations, Formal Incidents, Case Intake)
 		auth.GET("/students/directory-lookup",
-			middleware.RequireRole(model.RoleStudent, model.RoleTeacher, model.RoleCounselor),
+			middleware.RequireAnyPermission("wellness_concerns", "teacher_monitoring", "teacher_concerns", "incident_file", "counselor_concerns", "counselor_dashboard", "counselor_cases"),
 			middleware.RequireStudentConsentAndAssent(),
 			GetStudentDirectoryLookup,
 		)
@@ -51,139 +51,147 @@ func BuildRouter() *gin.Engine {
 		auth.GET("/student/consent-status", middleware.RequireRole(model.RoleStudent), GetStudentConsentStatus)
 		auth.POST("/student/assent", middleware.RequireRole(model.RoleStudent), RecordStudentAssent)
 
-		// Public Kudos read feed (anonymous to Student, Teacher, Counselor)
+		// Public Kudos read feed
 		auth.GET("/kudos",
-			middleware.RequireRole(model.RoleStudent, model.RoleTeacher, model.RoleCounselor),
+			middleware.RequireAnyPermission("wellness_kudos", "teacher_monitoring", "counselor_dashboard"),
 			middleware.RequireStudentConsentAndAssent(),
 			GetKudosPosts,
 		)
 
-		// Student Wellness & Peer Concerns (Consent + Assent gated)
-		auth.POST("/kudos", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), CreateKudosPost)
-		auth.GET("/vent", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), GetVentThread)
-		auth.PATCH("/vent/preference", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), UpdateVentPreference)
-		auth.POST("/vent", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), CreateVentEntry)
-		auth.GET("/vent/comfort/another", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), GetAnotherComfortItem)
+		// Student & Staff Wellness (RA 10173 Consent + Assent gated strictly for RoleStudent)
+		auth.POST("/kudos", middleware.RequirePermission("wellness_kudos"), middleware.RequireStudentConsentAndAssent(), CreateKudosPost)
+		auth.GET("/vent", middleware.RequirePermission("wellness_vent"), middleware.RequireStudentConsentAndAssent(), GetVentThread)
+		auth.PATCH("/vent/preference", middleware.RequirePermission("wellness_vent"), middleware.RequireStudentConsentAndAssent(), UpdateVentPreference)
+		auth.POST("/vent", middleware.RequirePermission("wellness_vent"), middleware.RequireStudentConsentAndAssent(), CreateVentEntry)
+		auth.GET("/vent/comfort/another", middleware.RequirePermission("wellness_vent"), middleware.RequireStudentConsentAndAssent(), GetAnotherComfortItem)
 
-		auth.GET("/student/moods", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), GetStudentMoods)
-		auth.POST("/student/moods", middleware.RequireRole(model.RoleStudent), middleware.RequireStudentConsentAndAssent(), LogStudentMood)
+		auth.GET("/student/moods", middleware.RequirePermission("wellness_mood"), middleware.RequireStudentConsentAndAssent(), GetStudentMoods)
+		auth.POST("/student/moods", middleware.RequirePermission("wellness_mood"), middleware.RequireStudentConsentAndAssent(), LogStudentMood)
 
-		// Named Informal Concerns (Student, Teacher, Counselor - NEVER Admin or Principal, NEVER GLC/SWC triage)
+		// Named Informal Concerns
 		auth.POST("/concerns",
-			middleware.RequireRole(model.RoleStudent, model.RoleTeacher, model.RoleCounselor),
+			middleware.RequireAnyPermission("wellness_concerns", "teacher_concerns", "counselor_concerns"),
 			middleware.RequireStudentConsentAndAssent(),
 			CreateConcernReport,
 		)
 		auth.GET("/concerns/mine",
-			middleware.RequireRole(model.RoleStudent, model.RoleTeacher, model.RoleCounselor),
+			middleware.RequireAnyPermission("wellness_concerns", "teacher_concerns", "counselor_concerns"),
 			middleware.RequireStudentConsentAndAssent(),
 			GetMyConcerns,
 		)
 
 		// Teacher Portal & Advisory Monitoring
 		teacher := auth.Group("/teacher")
-		teacher.Use(middleware.RequireRole(model.RoleTeacher))
 		{
-			teacher.GET("/classes", GetTeacherClasses)
-			teacher.GET("/absences", GetTeacherAbsences)
-			teacher.POST("/absences", LogAbsence)
-			teacher.DELETE("/absences/:id", DeleteAbsence)
-			teacher.GET("/mood-flags", GetTeacherMoodFlags)
-			teacher.POST("/mood-flags", LogTeacherMoodFlag)
-			teacher.GET("/observations", GetTeacherObservations)
-			teacher.POST("/observations", CreateObservation)
-			teacher.GET("/concerns/escalated", GetTeacherEscalatedConcerns)
+			teacher.GET("/classes", middleware.RequirePermission("teacher_monitoring"), GetTeacherClasses)
+			teacher.GET("/absences", middleware.RequirePermission("teacher_monitoring"), GetTeacherAbsences)
+			teacher.POST("/absences", middleware.RequirePermission("teacher_monitoring"), LogAbsence)
+			teacher.DELETE("/absences/:id", middleware.RequirePermission("teacher_monitoring"), DeleteAbsence)
+			teacher.GET("/mood-flags", middleware.RequirePermission("teacher_monitoring"), GetTeacherMoodFlags)
+			teacher.POST("/mood-flags", middleware.RequirePermission("teacher_monitoring"), LogTeacherMoodFlag)
+			teacher.GET("/observations", middleware.RequirePermission("teacher_monitoring"), GetTeacherObservations)
+			teacher.POST("/observations", middleware.RequirePermission("teacher_monitoring"), CreateObservation)
+			teacher.GET("/concerns/escalated", middleware.RequirePermission("teacher_concerns"), GetTeacherEscalatedConcerns)
 		}
 
-		// Formal Incident Escalation Workflow (Teacher + Flagged GLC/SWC)
+		// Formal Incident Escalation Workflow
 		incidents := auth.Group("/incidents")
 		{
-			incidents.POST("/formal", middleware.RequireRole(model.RoleTeacher, model.RoleCounselor), FileFormalIncident)
-			incidents.GET("/formal/mine", middleware.RequireRole(model.RoleTeacher, model.RoleCounselor), GetMyFiledIncidents)
-			incidents.GET("/glc", middleware.RequireTeacherFlag("GLC"), GetGLCIncidents)
-			incidents.PATCH("/:id/glc-classify", middleware.RequireTeacherFlag("GLC"), ClassifyIncidentByGLC)
-			incidents.GET("/swc", middleware.RequireTeacherFlag("SWC"), GetSWCIncidents)
-			incidents.PATCH("/:id/swc-evaluate", middleware.RequireTeacherFlag("SWC"), EvaluateIncidentBySWC)
+			incidents.POST("/formal", middleware.RequirePermission("incident_file"), FileFormalIncident)
+			incidents.GET("/formal/mine", middleware.RequirePermission("incident_file"), GetMyFiledIncidents)
+			incidents.GET("/glc", middleware.RequirePermission("incident_glc"), GetGLCIncidents)
+			incidents.PATCH("/:id/glc-classify", middleware.RequirePermission("incident_glc"), ClassifyIncidentByGLC)
+			incidents.GET("/swc", middleware.RequirePermission("incident_swc"), GetSWCIncidents)
+			incidents.PATCH("/:id/swc-evaluate", middleware.RequirePermission("incident_swc"), EvaluateIncidentBySWC)
 		}
 
 		// Guidance Counselor Clinical Portal
 		counselor := auth.Group("/counselor")
-		counselor.Use(middleware.RequireRole(model.RoleCounselor))
 		{
-			counselor.GET("/dashboard", GetCounselorDashboard)
-			counselor.GET("/students/:id", GetCounselorStudentProfile)
-			counselor.POST("/students/:id/resolve-flags", ResolveStudentRiskFlags)
-			counselor.GET("/vent-inbox", GetCounselorVentInbox)
-			counselor.POST("/vent/entries/:id/review", ReviewVentEntry)
-			counselor.POST("/vent/:threadId/reply", ReplyVentThread)
-			counselor.GET("/kudos", GetCounselorKudos)
-			counselor.GET("/concerns", GetCounselorConcerns)
-			counselor.POST("/concerns/external", CreateExternalConcern)
-			counselor.PATCH("/concerns/:id", UpdateCounselorConcern)
-			counselor.GET("/cases", GetCounselorCases)
-			counselor.POST("/cases", CreateCounselingCase)
-			counselor.PATCH("/cases/:id", UpdateCounselingCase)
-			counselor.POST("/cases/:id/encounters", CreateCaseEncounter)
-			counselor.GET("/incidents/formal", GetCounselorFormalIncidents)
-			counselor.GET("/alerts", GetCounselorAlerts)
-			counselor.GET("/audit-logs", GetClinicalAuditLogs)
+			counselor.GET("/dashboard", middleware.RequirePermission("counselor_dashboard"), GetCounselorDashboard)
+			counselor.GET("/students/:id", middleware.RequirePermission("counselor_dashboard"), GetCounselorStudentProfile)
+			counselor.POST("/students/:id/resolve-flags", middleware.RequirePermission("counselor_dashboard"), ResolveStudentRiskFlags)
+			counselor.GET("/alerts", middleware.RequirePermission("counselor_dashboard"), GetCounselorAlerts)
+
+			counselor.GET("/vent-inbox", middleware.RequirePermission("counselor_vent"), GetCounselorVentInbox)
+			counselor.POST("/vent/entries/:id/review", middleware.RequirePermission("counselor_vent"), ReviewVentEntry)
+			counselor.POST("/vent/:threadId/reply", middleware.RequirePermission("counselor_vent"), ReplyVentThread)
+			counselor.GET("/kudos", middleware.RequireAnyPermission("counselor_vent", "counselor_dashboard"), GetCounselorKudos)
+
+			counselor.GET("/concerns", middleware.RequirePermission("counselor_concerns"), GetCounselorConcerns)
+			counselor.POST("/concerns/external", middleware.RequirePermission("counselor_concerns"), CreateExternalConcern)
+			counselor.PATCH("/concerns/:id", middleware.RequirePermission("counselor_concerns"), UpdateCounselorConcern)
+
+			counselor.GET("/cases", middleware.RequirePermission("counselor_cases"), GetCounselorCases)
+			counselor.POST("/cases", middleware.RequirePermission("counselor_cases"), CreateCounselingCase)
+			counselor.PATCH("/cases/:id", middleware.RequirePermission("counselor_cases"), UpdateCounselingCase)
+			counselor.POST("/cases/:id/encounters", middleware.RequirePermission("counselor_cases"), CreateCaseEncounter)
+
+			counselor.GET("/incidents/formal", middleware.RequirePermission("counselor_incidents"), GetCounselorFormalIncidents)
+			counselor.GET("/audit-logs", middleware.RequirePermission("counselor_audit"), GetClinicalAuditLogs)
 		}
 
-		// Principal Institutional Oversight & Major Sanctions (Aggregate + PRINCIPAL_REVIEW only)
+		// Principal Institutional Oversight & Major Sanctions
 		principal := auth.Group("/principal")
-		principal.Use(middleware.RequireRole(model.RolePrincipal))
 		{
-			principal.GET("/dashboard", GetPrincipalDashboard)
-			principal.GET("/incidents", GetPrincipalIncidents)
-			principal.PATCH("/incidents/:id/decide", DecidePrincipalIncident)
+			principal.GET("/dashboard", middleware.RequirePermission("principal_overview"), GetPrincipalDashboard)
+			principal.GET("/incidents", middleware.RequirePermission("principal_incidents"), GetPrincipalIncidents)
+			principal.PATCH("/incidents/:id/decide", middleware.RequirePermission("principal_incidents"), DecidePrincipalIncident)
 		}
 
-		// Static Reports & Authenticated CSV Export (Counselor & Principal ONLY)
+		// Reports & Authenticated CSV Export
 		reports := auth.Group("/reports")
-		reports.Use(middleware.RequireRole(model.RoleCounselor, model.RolePrincipal))
+		reports.Use(middleware.RequirePermission("reports_analytics"))
 		{
 			reports.GET("/overview", GetReportsOverview)
 			reports.GET("/export", ExportReportCSV)
 		}
 
-		// System Administrator Portal (Strictly Zero Clinical Access)
-		admin := auth.Group("/admin")
-		admin.Use(middleware.RequireRole(model.RoleAdmin))
+		// Hierarchical RBAC User Permission Matrix
+		rbac := auth.Group("/rbac")
+		rbac.Use(middleware.RequirePermission("rbac_manage"))
 		{
-			admin.GET("/users", ListAdminUsers)
-			admin.POST("/users", CreateAdminUser)
-			admin.PATCH("/users/:id/role", UpdateAdminUserRoleFlags)
-			admin.PATCH("/users/:id/status", UpdateAdminUserStatus)
-			admin.POST("/users/:id/reset-mfa", ResetAdminUserMFA)
+			rbac.GET("/matrix", GetRBACMatrix)
+			rbac.PUT("/users/:id/permissions", UpdateUserPermissions)
+		}
 
-			admin.GET("/consents", ListAdminConsents)
-			admin.PUT("/consents/:studentId", UpdateAdminConsent)
+		// System Administration Portal
+		admin := auth.Group("/admin")
+		{
+			admin.GET("/users", middleware.RequirePermission("admin_users"), ListAdminUsers)
+			admin.POST("/users", middleware.RequirePermission("admin_users"), CreateAdminUser)
+			admin.PATCH("/users/:id/role", middleware.RequirePermission("admin_users"), UpdateAdminUserRoleFlags)
+			admin.PATCH("/users/:id/status", middleware.RequirePermission("admin_users"), UpdateAdminUserStatus)
+			admin.POST("/users/:id/reset-mfa", middleware.RequirePermission("admin_users"), ResetAdminUserMFA)
 
-			admin.GET("/classes", ListAdminClasses)
-			admin.POST("/classes", CreateAdminClass)
-			admin.PATCH("/classes/:id", UpdateAdminClass)
+			admin.GET("/consents", middleware.RequirePermission("admin_consents"), ListAdminConsents)
+			admin.PUT("/consents/:studentId", middleware.RequirePermission("admin_consents"), UpdateAdminConsent)
 
-			admin.POST("/students/import-preview", PreviewStudentCSVImport)
-			admin.POST("/students/import-commit", CommitStudentCSVImport)
-			admin.POST("/students/graduate-grade12", GraduateGrade12Students)
+			admin.GET("/classes", middleware.RequirePermission("admin_classes"), ListAdminClasses)
+			admin.POST("/classes", middleware.RequirePermission("admin_classes"), CreateAdminClass)
+			admin.PATCH("/classes/:id", middleware.RequirePermission("admin_classes"), UpdateAdminClass)
 
-			admin.GET("/settings", GetAdminSettings)
-			admin.PUT("/settings", UpdateAdminSettings)
+			admin.POST("/students/import-preview", middleware.RequirePermission("admin_classes"), PreviewStudentCSVImport)
+			admin.POST("/students/import-commit", middleware.RequirePermission("admin_classes"), CommitStudentCSVImport)
+			admin.POST("/students/graduate-grade12", middleware.RequirePermission("admin_classes"), GraduateGrade12Students)
 
-			admin.GET("/libraries/verses", ListVerses)
-			admin.POST("/libraries/verses", CreateVerse)
-			admin.PUT("/libraries/verses/:id", UpdateVerse)
-			admin.DELETE("/libraries/verses/:id", DeleteVerse)
+			admin.GET("/settings", middleware.RequirePermission("admin_settings"), GetAdminSettings)
+			admin.PUT("/settings", middleware.RequirePermission("admin_settings"), UpdateAdminSettings)
 
-			admin.GET("/libraries/quotes", ListQuotes)
-			admin.POST("/libraries/quotes", CreateQuote)
-			admin.PUT("/libraries/quotes/:id", UpdateQuote)
-			admin.DELETE("/libraries/quotes/:id", DeleteQuote)
+			admin.GET("/libraries/verses", middleware.RequirePermission("admin_libraries"), ListVerses)
+			admin.POST("/libraries/verses", middleware.RequirePermission("admin_libraries"), CreateVerse)
+			admin.PUT("/libraries/verses/:id", middleware.RequirePermission("admin_libraries"), UpdateVerse)
+			admin.DELETE("/libraries/verses/:id", middleware.RequirePermission("admin_libraries"), DeleteVerse)
 
-			admin.GET("/retention/preview", PreviewRetentionDisposal)
-			admin.POST("/retention/execute", ExecuteRetentionDisposal)
+			admin.GET("/libraries/quotes", middleware.RequirePermission("admin_libraries"), ListQuotes)
+			admin.POST("/libraries/quotes", middleware.RequirePermission("admin_libraries"), CreateQuote)
+			admin.PUT("/libraries/quotes/:id", middleware.RequirePermission("admin_libraries"), UpdateQuote)
+			admin.DELETE("/libraries/quotes/:id", middleware.RequirePermission("admin_libraries"), DeleteQuote)
 
-			admin.GET("/audit-logs", GetSecurityAuditLogs)
+			admin.GET("/retention/preview", middleware.RequirePermission("admin_retention"), PreviewRetentionDisposal)
+			admin.POST("/retention/execute", middleware.RequirePermission("admin_retention"), ExecuteRetentionDisposal)
+
+			admin.GET("/audit-logs", middleware.RequirePermission("admin_audit"), GetSecurityAuditLogs)
 		}
 	}
 

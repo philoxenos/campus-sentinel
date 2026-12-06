@@ -75,7 +75,7 @@ func GenerateJWT(user model.User) (string, error) {
 	return token.SignedString(GetJWTSecret())
 }
 
-// AuthMiddleware validates the Bearer JWT and enforces live DB IsActive & Role hydration.
+// AuthMiddleware validates the Bearer JWT and enforces live DB IsActive, consent, and RBAC hydration.
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
@@ -119,6 +119,9 @@ func AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		// Hydrate live DB RBAC hierarchy rank and effective 26-key capabilities on every request
+		model.HydrateUserRBAC(&user, database.GetBootstrapSuperAdminEmail())
+
 		c.Set("userID", user.ID)
 		c.Set("userEmail", user.Email)
 		c.Set("userRole", user.Role)
@@ -129,7 +132,7 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// RequireRole strictly enforces Option A canonical roles.
+// RequireRole strictly enforces specific canonical roles (e.g., student-only consent/assent routes).
 func RequireRole(allowedRoles ...model.Role) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		roleVal, exists := c.Get("userRole")
@@ -154,36 +157,49 @@ func RequireRole(allowedRoles ...model.Role) gin.HandlerFunc {
 	}
 }
 
-// RequireTeacherFlag checks that the caller is a Teacher holding the required GLC or SWC sub-flag.
-func RequireTeacherFlag(flag string) gin.HandlerFunc {
+// RequirePermission enforces that the authenticated user's effective RBAC map holds the given key.
+func RequirePermission(key string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		uVal, exists := c.Get("currentUser")
 		if !exists {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: no authenticated user context"})
 			c.Abort()
 			return
 		}
 		user := uVal.(model.User)
-		if user.Role != model.RoleTeacher {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Only flagged Teachers may access this escalation step"})
+		if user.EffectivePermissions != nil && user.EffectivePermissions[key] {
+			c.Next()
+			return
+		}
+		log.Printf("[RBAC] Denied %s (%s) on %s: insufficient permission (requires %s)", user.Email, user.Role, c.Request.URL.Path, key)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": fmt.Sprintf("Insufficient permission: requires '%s'", key),
+		})
+		c.Abort()
+	}
+}
+
+// RequireAnyPermission enforces that the authenticated user holds at least one of the listed keys.
+func RequireAnyPermission(keys ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		uVal, exists := c.Get("currentUser")
+		if !exists {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied: no authenticated user context"})
 			c.Abort()
 			return
 		}
-		switch flag {
-		case "GLC":
-			if !user.IsGLC {
-				c.JSON(http.StatusForbidden, gin.H{"error": "Grade Level Coordinator (is_glc) authorization required"})
-				c.Abort()
-				return
-			}
-		case "SWC":
-			if !user.IsSWCMember {
-				c.JSON(http.StatusForbidden, gin.H{"error": "Student Welfare Committee (is_swc_member) authorization required"})
-				c.Abort()
+		user := uVal.(model.User)
+		for _, key := range keys {
+			if user.EffectivePermissions != nil && user.EffectivePermissions[key] {
+				c.Next()
 				return
 			}
 		}
-		c.Next()
+		log.Printf("[RBAC] Denied %s (%s) on %s: insufficient permission (requires one of %v)", user.Email, user.Role, c.Request.URL.Path, keys)
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": fmt.Sprintf("Insufficient permission: requires one of [%s]", strings.Join(keys, ", ")),
+		})
+		c.Abort()
 	}
 }
 

@@ -15,11 +15,15 @@ import (
 	"gorm.io/gorm"
 )
 
-// GetTeacherClasses returns ONLY classes advised by the calling teacher with non-clinical consent badges (HIGH-01).
+// GetTeacherClasses returns advised classes for Teachers, or school-wide classes for elevated RBAC roles.
 func GetTeacherClasses(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var classes []model.Class
-	database.DB.Where("adviser_id = ?", u.ID).Order("grade_level asc, section_name asc").Find(&classes)
+	q := database.DB.Order("grade_level asc, section_name asc")
+	if u.Role == model.RoleTeacher {
+		q = q.Where("adviser_id = ?", u.ID)
+	}
+	q.Find(&classes)
 
 	classIDs := make([]uint, 0, len(classes))
 	for _, cls := range classes {
@@ -53,7 +57,7 @@ func GetTeacherClasses(c *gin.Context) {
 
 		window30 := time.Now().AddDate(0, 0, -30).Format("2006-01-02")
 		for _, p := range profiles {
-			if p.User == nil || p.Class == nil || !p.User.IsActive {
+			if p.User == nil || p.Class == nil || !p.User.IsActive || p.User.Role != model.RoleStudent {
 				continue
 			}
 			consentStatus := "PENDING"
@@ -99,13 +103,15 @@ func GetTeacherClasses(c *gin.Context) {
 func GetTeacherAbsences(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var logs []model.AbsenceLog
-	database.DB.
+	q := database.DB.
 		Preload("Student").
 		Joins("JOIN classes ON classes.id = absence_logs.class_id").
-		Where("classes.adviser_id = ?", u.ID).
 		Order("absence_logs.absence_date desc, absence_logs.created_at desc").
-		Limit(200).
-		Find(&logs)
+		Limit(200)
+	if u.Role == model.RoleTeacher {
+		q = q.Where("classes.adviser_id = ?", u.ID)
+	}
+	q.Find(&logs)
 
 	c.JSON(http.StatusOK, gin.H{"absences": logs})
 }
@@ -128,8 +134,12 @@ func LogAbsence(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Student not found"})
 		return
 	}
-	if !verifyTeacherAdvisesStudent(u.ID, student) {
+	if u.Role == model.RoleTeacher && !verifyTeacherAdvisesStudent(u.ID, student) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Teachers may only log absences for students in their assigned advisory classes"})
+		return
+	}
+	if student.StudentProfile == nil || student.StudentProfile.ClassID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Target student is not assigned to an active class"})
 		return
 	}
 
@@ -160,12 +170,16 @@ func LogAbsence(c *gin.Context) {
 	}
 
 	eval, _ := service.EvaluateStudentRisk(database.DB, student.ID)
+	riskLevel := "LOW"
+	if eval != nil {
+		riskLevel = eval.RiskLevel
+	}
 	database.DB.First(&entry, entry.ID)
 
 	middleware.LogSecurityAudit(c, "ABSENCE_LOGGED", "AbsenceLog", &entry.ID, fmt.Sprintf(`{"student_id":%d,"date":"%s"}`, student.ID, dateStr))
 	c.JSON(http.StatusCreated, gin.H{
 		"absence":    entry,
-		"risk_level": eval.RiskLevel,
+		"risk_level": riskLevel,
 	})
 }
 
@@ -182,26 +196,30 @@ func DeleteAbsence(c *gin.Context) {
 		return
 	}
 	student, err := loadStudentWithClass(entry.StudentID)
-	if err != nil || !verifyTeacherAdvisesStudent(u.ID, student) {
+	if u.Role == model.RoleTeacher && (err != nil || !verifyTeacherAdvisesStudent(u.ID, student)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden"})
 		return
 	}
 	database.DB.Delete(&entry)
-	_, _ = service.EvaluateStudentRisk(database.DB, student.ID)
+	if student != nil {
+		_, _ = service.EvaluateStudentRisk(database.DB, student.ID)
+	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
 func GetTeacherMoodFlags(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var flags []model.TeacherMoodCheckIn
-	database.DB.
+	q := database.DB.
 		Preload("Student").
 		Joins("JOIN student_profiles ON student_profiles.user_id = teacher_mood_check_ins.student_id").
 		Joins("JOIN classes ON classes.id = student_profiles.class_id").
-		Where("classes.adviser_id = ?", u.ID).
 		Order("teacher_mood_check_ins.check_date desc, teacher_mood_check_ins.created_at desc").
-		Limit(200).
-		Find(&flags)
+		Limit(200)
+	if u.Role == model.RoleTeacher {
+		q = q.Where("classes.adviser_id = ?", u.ID)
+	}
+	q.Find(&flags)
 	c.JSON(http.StatusOK, gin.H{"mood_flags": flags})
 }
 
@@ -230,7 +248,7 @@ func LogTeacherMoodFlag(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Student not found"})
 		return
 	}
-	if !verifyTeacherAdvisesStudent(u.ID, student) {
+	if u.Role == model.RoleTeacher && !verifyTeacherAdvisesStudent(u.ID, student) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Teachers may only flag observed moods for students in their advisory classes"})
 		return
 	}
@@ -249,18 +267,26 @@ func LogTeacherMoodFlag(c *gin.Context) {
 	}
 	database.DB.Create(&item)
 	eval, _ := service.EvaluateStudentRisk(database.DB, student.ID)
+	riskLevel := "LOW"
+	if eval != nil {
+		riskLevel = eval.RiskLevel
+	}
 	database.DB.First(&item, item.ID)
 
 	c.JSON(http.StatusCreated, gin.H{
 		"mood_flag":  item,
-		"risk_level": eval.RiskLevel,
+		"risk_level": riskLevel,
 	})
 }
 
 func GetTeacherObservations(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var obs []model.BehavioralObservation
-	database.DB.Preload("Student").Where("observer_id = ?", u.ID).Order("created_at desc").Limit(100).Find(&obs)
+	q := database.DB.Preload("Student").Preload("Observer").Order("created_at desc").Limit(100)
+	if u.Role == model.RoleTeacher {
+		q = q.Where("observer_id = ?", u.ID)
+	}
+	q.Find(&obs)
 	c.JSON(http.StatusOK, gin.H{"observations": obs})
 }
 
@@ -306,7 +332,7 @@ func CreateObservation(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"observation": obs})
 }
 
-// CreateConcernReport handles named informal concerns from Student/Teacher/Counselor with isolated Reporter storage (PMP 5.6).
+// CreateConcernReport handles named informal concerns with isolated Reporter storage (PMP 5.6).
 func CreateConcernReport(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var req struct {
@@ -340,9 +366,10 @@ func CreateConcernReport(c *gin.Context) {
 	}
 
 	reporterType := "PEER"
-	if u.Role == model.RoleTeacher {
+	switch u.Role {
+	case model.RoleTeacher:
 		reporterType = "TEACHER"
-	} else if u.Role == model.RoleCounselor {
+	case model.RoleCounselor, model.RolePrincipal, model.RoleAdmin:
 		reporterType = "EXTERNAL"
 	}
 
@@ -402,10 +429,11 @@ func GetMyConcerns(c *gin.Context) {
 func GetTeacherEscalatedConcerns(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var reports []model.ConcernReport
-	database.DB.
-		Where("escalated_to_teacher = ? AND escalated_teacher_id = ?", true, u.ID).
-		Order("updated_at desc").
-		Find(&reports)
+	q := database.DB.Where("escalated_to_teacher = ?", true).Order("updated_at desc")
+	if u.Role == model.RoleTeacher {
+		q = q.Where("escalated_teacher_id = ?", u.ID)
+	}
+	q.Find(&reports)
 
 	type sanitizedConcern struct {
 		ID                       uint      `json:"id"`

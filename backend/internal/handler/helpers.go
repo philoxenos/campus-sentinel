@@ -48,7 +48,7 @@ func generateCode(prefix string) string {
 
 func counselorCanAccessGrade(u model.User, grade int) bool {
 	if u.Role != model.RoleCounselor {
-		return false
+		return true
 	}
 	if u.AssignedGradeStart == nil || u.AssignedGradeEnd == nil || grade == 0 {
 		return true
@@ -264,7 +264,7 @@ func GetStudentDirectoryLookup(c *gin.Context) {
 		Preload("Class").
 		Joins("JOIN users ON users.id = student_profiles.user_id").
 		Joins("JOIN classes ON classes.id = student_profiles.class_id").
-		Where("users.is_active = ? AND student_profiles.lifecycle_status = ?", true, "ACTIVE")
+		Where("users.is_active = ? AND users.role = ? AND student_profiles.lifecycle_status = ?", true, model.RoleStudent, "ACTIVE")
 
 	if gradeFilter != "" {
 		query = query.Where("classes.grade_level = ?", gradeFilter)

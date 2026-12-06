@@ -13,12 +13,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func buildReportsPayload(user model.User) gin.H {
-	isPrincipal := user.Role == model.RolePrincipal
+func canUserSeeClinicalPII(user model.User) bool {
+	return user.Role == model.RoleAdmin ||
+		user.Role == model.RoleCounselor ||
+		(user.EffectivePermissions != nil && user.EffectivePermissions["counselor_dashboard"])
+}
 
-	// 1. At-Risk Summary (Student PII redacted completely for Principal)
+func buildReportsPayload(user model.User) gin.H {
+	redactPII := !canUserSeeClinicalPII(user)
+
+	// 1. At-Risk Summary (Student PII redacted unless caller holds clinical role/permission)
 	var profiles []model.StudentProfile
-	database.DB.Preload("User").Preload("Class").Where("lifecycle_status = ?", "ACTIVE").Find(&profiles)
+	database.DB.
+		Preload("User").
+		Preload("Class").
+		Joins("JOIN users ON users.id = student_profiles.user_id").
+		Where("users.role = ? AND student_profiles.lifecycle_status = ?", model.RoleStudent, "ACTIVE").
+		Find(&profiles)
 
 	tierCounts := map[string]int{"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
 	type counselorRiskRow struct {
@@ -40,10 +51,10 @@ func buildReportsPayload(user model.User) gin.H {
 	aggMap := map[string]*aggregateRiskRow{}
 
 	for _, p := range profiles {
-		if p.User == nil || p.Class == nil || !p.User.IsActive {
+		if p.User == nil || p.Class == nil || !p.User.IsActive || p.User.Role != model.RoleStudent {
 			continue
 		}
-		if !isPrincipal && !counselorCanAccessGrade(user, p.Class.GradeLevel) {
+		if !counselorCanAccessGrade(user, p.Class.GradeLevel) {
 			continue
 		}
 		var eval model.RiskEvaluation
@@ -62,7 +73,7 @@ func buildReportsPayload(user model.User) gin.H {
 		}
 		aggMap[key].Count++
 
-		if !isPrincipal {
+		if !redactPII {
 			counselorRows = append(counselorRows, counselorRiskRow{
 				StudentIDNumber: p.StudentIDNumber,
 				Name:            fmt.Sprintf("%s %s", p.User.FirstName, p.User.LastName),
@@ -94,7 +105,7 @@ func buildReportsPayload(user model.User) gin.H {
 		Order("month desc, classes.grade_level asc").
 		Scan(&attBuckets)
 
-	// 3. Mood & Wellness Trends (aggregated)
+	// 3. Mood & Wellness Trends (aggregated, student-only for self moods under Option 2A)
 	type moodBucket struct {
 		MoodSelected string `json:"mood_selected"`
 		Count        int64  `json:"count"`
@@ -106,20 +117,37 @@ func buildReportsPayload(user model.User) gin.H {
 		Scan(&teacherMoodCounts)
 
 	var selfMoodTotal int64
-	database.DB.Model(&model.DailyMood{}).Count(&selfMoodTotal)
+	database.DB.Model(&model.DailyMood{}).
+		Joins("JOIN users ON users.id = daily_moods.student_id").
+		Where("users.role = ?", model.RoleStudent).
+		Count(&selfMoodTotal)
 
-	// 4. Kudos & Vent Engagement (aggregate only, zero message bodies!)
+	// 4. Kudos & Vent Engagement (student-only cohort counts under Option 2A, zero message bodies!)
 	var kudosPublic, kudosConverted, ventTotal int64
-	database.DB.Model(&model.KudosWallPost{}).Where("visibility = ?", "PUBLIC").Count(&kudosPublic)
-	database.DB.Model(&model.KudosWallPost{}).Where("visibility = ?", "CONVERTED_TO_VENT").Count(&kudosConverted)
-	database.DB.Model(&model.VentEntry{}).Count(&ventTotal)
+	database.DB.Model(&model.KudosWallPost{}).
+		Joins("JOIN users ON users.id = kudos_wall_posts.sender_id").
+		Where("kudos_wall_posts.visibility = ? AND users.role = ?", "PUBLIC", model.RoleStudent).
+		Count(&kudosPublic)
+	database.DB.Model(&model.KudosWallPost{}).
+		Joins("JOIN users ON users.id = kudos_wall_posts.sender_id").
+		Where("kudos_wall_posts.visibility = ? AND users.role = ?", "CONVERTED_TO_VENT", model.RoleStudent).
+		Count(&kudosConverted)
+	database.DB.Model(&model.VentEntry{}).
+		Joins("JOIN users ON users.id = vent_entries.student_id").
+		Where("users.role = ?", model.RoleStudent).
+		Count(&ventTotal)
 
 	type emotionBucket struct {
 		Emotion string `json:"emotion"`
 		Count   int64  `json:"count"`
 	}
 	var ventEmotions []emotionBucket
-	database.DB.Model(&model.VentEntry{}).Select("matched_emotion as emotion, count(*) as count").Group("matched_emotion").Scan(&ventEmotions)
+	database.DB.Model(&model.VentEntry{}).
+		Joins("JOIN users ON users.id = vent_entries.student_id").
+		Where("users.role = ?", model.RoleStudent).
+		Select("vent_entries.matched_emotion as emotion, count(*) as count").
+		Group("vent_entries.matched_emotion").
+		Scan(&ventEmotions)
 
 	// 5. Incident & Concern Volume
 	type catBucket struct {
@@ -136,7 +164,7 @@ func buildReportsPayload(user model.User) gin.H {
 	database.DB.Model(&model.FormalIncident{}).Where("classification = ?", "MAJOR").Count(&incMajor)
 	database.DB.Model(&model.FormalIncident{}).Where("date_resolved IS NOT NULL").Count(&incResolved)
 
-	// 6. Cohort Progress (RiskSnapshot across months)
+	// 6. Cohort Progress (RiskSnapshot across months, student-only)
 	type snapshotTrend struct {
 		SnapshotMonth string `json:"snapshot_month"`
 		RiskLevel     string `json:"risk_level"`
@@ -144,22 +172,24 @@ func buildReportsPayload(user model.User) gin.H {
 	}
 	var cohortProgress []snapshotTrend
 	database.DB.Model(&model.RiskSnapshot{}).
-		Select("snapshot_month, risk_level, count(*) as count").
-		Group("snapshot_month, risk_level").
-		Order("snapshot_month desc").
+		Joins("JOIN users ON users.id = risk_snapshots.student_id").
+		Where("users.role = ?", model.RoleStudent).
+		Select("risk_snapshots.snapshot_month, risk_snapshots.risk_level, count(*) as count").
+		Group("risk_snapshots.snapshot_month, risk_snapshots.risk_level").
+		Order("risk_snapshots.snapshot_month desc").
 		Scan(&cohortProgress)
 
 	atRiskReport := gin.H{
 		"tier_counts":    tierCounts,
 		"aggregate_rows": aggRiskRows,
 	}
-	if !isPrincipal {
+	if !redactPII {
 		atRiskReport["student_rows"] = counselorRows
 	}
 
 	return gin.H{
-		"role_scope": user.Role,
-		"pii_redacted": isPrincipal,
+		"role_scope":   user.Role,
+		"pii_redacted": redactPII,
 		"reports": gin.H{
 			"at_risk_summary": atRiskReport,
 			"attendance_patterns": gin.H{
@@ -170,17 +200,17 @@ func buildReportsPayload(user model.User) gin.H {
 				"self_mood_entries":  selfMoodTotal,
 			},
 			"kudos_vent_engagement": gin.H{
-				"public_kudos":        kudosPublic,
-				"converted_to_vent":   kudosConverted,
-				"total_vent_entries":  ventTotal,
-				"emotion_breakdown":   ventEmotions,
+				"public_kudos":       kudosPublic,
+				"converted_to_vent":  kudosConverted,
+				"total_vent_entries": ventTotal,
+				"emotion_breakdown":  ventEmotions,
 			},
 			"incident_concern_volume": gin.H{
-				"concerns":          concernVolume,
-				"formal_total":      incTotal,
-				"formal_minor":      incMinor,
-				"formal_major":      incMajor,
-				"formal_resolved":   incResolved,
+				"concerns":        concernVolume,
+				"formal_total":    incTotal,
+				"formal_minor":    incMinor,
+				"formal_major":    incMajor,
+				"formal_resolved": incResolved,
 			},
 			"cohort_progress": gin.H{
 				"snapshots": cohortProgress,
@@ -206,7 +236,7 @@ func ExportReportCSV(c *gin.Context) {
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
 	w := csv.NewWriter(&buf)
 
-	isPrincipal := u.Role == model.RolePrincipal
+	redactPII := !canUserSeeClinicalPII(u)
 
 	switch reportType {
 	case "attendance":
@@ -247,7 +277,7 @@ func ExportReportCSV(c *gin.Context) {
 		}
 
 	default: // "at-risk"
-		if isPrincipal {
+		if redactPII {
 			_ = w.Write([]string{"Grade Level", "Section", "Risk Tier", "Student Count"})
 			type aggRow struct {
 				GradeLevel int
@@ -259,8 +289,9 @@ func ExportReportCSV(c *gin.Context) {
 			database.DB.Table("risk_evaluations").
 				Select("classes.grade_level, classes.section_name as section, risk_evaluations.risk_level, count(*) as count").
 				Joins("JOIN student_profiles ON student_profiles.user_id = risk_evaluations.student_id").
+				Joins("JOIN users ON users.id = student_profiles.user_id").
 				Joins("JOIN classes ON classes.id = student_profiles.class_id").
-				Where("student_profiles.lifecycle_status = ?", "ACTIVE").
+				Where("users.role = ? AND users.is_active = ? AND student_profiles.lifecycle_status = ?", model.RoleStudent, true, "ACTIVE").
 				Group("classes.grade_level, classes.section_name, risk_evaluations.risk_level").
 				Order("classes.grade_level asc, classes.section_name asc").
 				Scan(&agg)
@@ -270,9 +301,14 @@ func ExportReportCSV(c *gin.Context) {
 		} else {
 			_ = w.Write([]string{"Student ID", "Student Name", "Grade", "Section", "Risk Tier", "Score"})
 			var profiles []model.StudentProfile
-			database.DB.Preload("User").Preload("Class").Where("lifecycle_status = ?", "ACTIVE").Find(&profiles)
+			database.DB.
+				Preload("User").
+				Preload("Class").
+				Joins("JOIN users ON users.id = student_profiles.user_id").
+				Where("users.role = ? AND users.is_active = ? AND student_profiles.lifecycle_status = ?", model.RoleStudent, true, "ACTIVE").
+				Find(&profiles)
 			for _, p := range profiles {
-				if p.User == nil || p.Class == nil || !counselorCanAccessGrade(u, p.Class.GradeLevel) {
+				if p.User == nil || p.Class == nil || !p.User.IsActive || p.User.Role != model.RoleStudent || !counselorCanAccessGrade(u, p.Class.GradeLevel) {
 					continue
 				}
 				var eval model.RiskEvaluation

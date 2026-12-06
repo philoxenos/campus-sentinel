@@ -23,7 +23,7 @@ func GetCounselorDashboard(c *gin.Context) {
 		Preload("User.ConsentRecord").
 		Preload("Class").
 		Joins("JOIN users ON users.id = student_profiles.user_id").
-		Where("users.is_active = ? AND student_profiles.lifecycle_status = ?", true, "ACTIVE").
+		Where("users.is_active = ? AND users.role = ? AND student_profiles.lifecycle_status = ?", true, model.RoleStudent, "ACTIVE").
 		Find(&profiles)
 
 	type studentRow struct {
@@ -51,7 +51,7 @@ func GetCounselorDashboard(c *gin.Context) {
 	scopedStudentIDs := []uint{}
 
 	for _, p := range profiles {
-		if p.User == nil || p.Class == nil {
+		if p.User == nil || p.Class == nil || p.User.Role != model.RoleStudent {
 			continue
 		}
 		if !counselorCanAccessGrade(u, p.Class.GradeLevel) {
@@ -105,7 +105,7 @@ func GetCounselorDashboard(c *gin.Context) {
 		database.DB.Model(&model.FormalIncident{}).Where("student_id IN ? AND date_resolved IS NULL", scopedStudentIDs).Count(&openIncidentsCount)
 	}
 	concQuery := database.DB.Model(&model.ConcernReport{}).Where("status IN ('SUBMITTED','UNDER_REVIEW','ESCALATED')")
-	if u.AssignedGradeStart != nil && u.AssignedGradeEnd != nil {
+	if u.Role == model.RoleCounselor && u.AssignedGradeStart != nil && u.AssignedGradeEnd != nil {
 		concQuery = concQuery.Where("subject_grade_level BETWEEN ? AND ? OR assigned_counselor_id = ? OR subject_grade_level IS NULL", *u.AssignedGradeStart, *u.AssignedGradeEnd, u.ID)
 	}
 	concQuery.Count(&openConcernsCount)
@@ -217,7 +217,15 @@ func ResolveStudentRiskFlags(c *gin.Context) {
 		return
 	}
 	sid := student.ID
-	middleware.LogClinicalAudit(c, "REVIEW_FLAG", &sid, "RiskEvaluation", &eval.ID, fmt.Sprintf(`{"new_tier":"%s","new_score":%d}`, eval.RiskLevel, eval.TotalScore))
+	var evalID *uint
+	newTier := "LOW"
+	newScore := 0
+	if eval != nil {
+		evalID = &eval.ID
+		newTier = eval.RiskLevel
+		newScore = eval.TotalScore
+	}
+	middleware.LogClinicalAudit(c, "REVIEW_FLAG", &sid, "RiskEvaluation", evalID, fmt.Sprintf(`{"new_tier":"%s","new_score":%d}`, newTier, newScore))
 
 	c.JSON(http.StatusOK, gin.H{"risk_evaluation": eval})
 }
@@ -226,6 +234,8 @@ func GetCounselorVentInbox(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var threads []model.VentThread
 	database.DB.
+		Joins("JOIN users ON users.id = vent_threads.student_id").
+		Where("users.role = ?", model.RoleStudent).
 		Preload("Student.StudentProfile.Class").
 		Preload("Entries", func(db *gorm.DB) *gorm.DB {
 			return db.Order("created_at asc")
@@ -235,6 +245,9 @@ func GetCounselorVentInbox(c *gin.Context) {
 
 	out := []model.VentThread{}
 	for _, th := range threads {
+		if th.Student != nil && th.Student.Role != model.RoleStudent {
+			continue
+		}
 		grade := 0
 		if th.Student != nil && th.Student.StudentProfile != nil && th.Student.StudentProfile.Class != nil {
 			grade = th.Student.StudentProfile.Class.GradeLevel
@@ -313,7 +326,12 @@ func ReplyVentThread(c *gin.Context) {
 
 func GetCounselorKudos(c *gin.Context) {
 	var posts []model.KudosWallPost
-	database.DB.Order("created_at desc").Limit(100).Find(&posts)
+	database.DB.
+		Joins("JOIN users ON users.id = kudos_wall_posts.sender_id").
+		Where("kudos_wall_posts.visibility = ? OR users.role = ?", "PUBLIC", model.RoleStudent).
+		Order("kudos_wall_posts.created_at desc").
+		Limit(100).
+		Find(&posts)
 	c.JSON(http.StatusOK, gin.H{"posts": posts})
 }
 
@@ -321,7 +339,7 @@ func GetCounselorConcerns(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var reports []model.ConcernReport
 	q := database.DB.Preload("SubjectStudent").Preload("EscalatedTeacher").Order("created_at desc")
-	if u.AssignedGradeStart != nil && u.AssignedGradeEnd != nil {
+	if u.Role == model.RoleCounselor && u.AssignedGradeStart != nil && u.AssignedGradeEnd != nil {
 		q = q.Where("subject_grade_level BETWEEN ? AND ? OR assigned_counselor_id = ? OR subject_grade_level IS NULL", *u.AssignedGradeStart, *u.AssignedGradeEnd, u.ID)
 	}
 	q.Find(&reports)
@@ -496,6 +514,9 @@ func GetCounselorCases(c *gin.Context) {
 
 	out := []model.CounselingCase{}
 	for _, cs := range cases {
+		if cs.Student != nil && cs.Student.Role != model.RoleStudent {
+			continue
+		}
 		grade := 0
 		if cs.Student != nil && cs.Student.StudentProfile != nil && cs.Student.StudentProfile.Class != nil {
 			grade = cs.Student.StudentProfile.Class.GradeLevel
@@ -651,7 +672,7 @@ func GetCounselorFormalIncidents(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var incidents []model.FormalIncident
 	q := database.DB.Preload("Student.StudentProfile.Class").Preload("FiledBy").Preload("AssignedGLC").Preload("AssignedSWC").Order("date_filed desc")
-	if u.AssignedGradeStart != nil && u.AssignedGradeEnd != nil {
+	if u.Role == model.RoleCounselor && u.AssignedGradeStart != nil && u.AssignedGradeEnd != nil {
 		q = q.Where("grade_level BETWEEN ? AND ?", *u.AssignedGradeStart, *u.AssignedGradeEnd)
 	}
 	q.Find(&incidents)

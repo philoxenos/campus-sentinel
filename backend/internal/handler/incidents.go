@@ -103,7 +103,7 @@ func GetGLCIncidents(c *gin.Context) {
 		Preload("AssignedSWC").
 		Order("date_filed desc")
 
-	if u.GLCGradeLevel != nil {
+	if u.Role == model.RoleTeacher && u.GLCGradeLevel != nil {
 		q = q.Where("grade_level = ? OR assigned_glc_id = ?", *u.GLCGradeLevel, u.ID)
 	}
 	q.Find(&incidents)
@@ -190,7 +190,7 @@ func GetSWCIncidents(c *gin.Context) {
 		Where("status IN ('SWC_EVALUATION','PRINCIPAL_REVIEW','RESOLVED')").
 		Order("date_filed desc")
 
-	if u.SWCGradeLevel != nil {
+	if u.Role == model.RoleTeacher && u.SWCGradeLevel != nil {
 		q = q.Where("grade_level = ? OR assigned_swc_id = ?", *u.SWCGradeLevel, u.ID)
 	}
 	q.Find(&incidents)

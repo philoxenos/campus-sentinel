@@ -29,6 +29,10 @@ func EvaluateStudentRisk(db *gorm.DB, studentID uint) (*model.RiskEvaluation, er
 	if err := db.Preload("StudentProfile.Class").First(&student, studentID).Error; err != nil {
 		return nil, err
 	}
+	// Option 2A staff wellness isolation: never score or emit risk records for non-student accounts.
+	if student.Role != model.RoleStudent {
+		return nil, nil
+	}
 
 	absenceThreshold := database.GetSettingInt(db, "absence_consecutive_threshold", 3)
 	moodThreshold := database.GetSettingInt(db, "mood_negative_threshold", 3)
@@ -273,6 +277,9 @@ func ResolveStudentFlags(db *gorm.DB, studentID uint, counselorID uint) (*model.
 	eval, err := EvaluateStudentRisk(db, studentID)
 	if err != nil {
 		return nil, err
+	}
+	if eval == nil {
+		return nil, nil
 	}
 	eval.ReviewedByCounselorID = &counselorID
 	eval.ReviewedAt = &now
