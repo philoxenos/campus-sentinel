@@ -51,6 +51,15 @@ type User struct {
 	IsSWCMember   bool `gorm:"default:false" json:"is_swc_member"`
 	SWCGradeLevel *int `json:"swc_grade_level,omitempty"`
 
+	// Persisted sparse JSON map of per-user permission overrides relative to role defaults
+	PermissionsJSON string `gorm:"type:text" json:"-"`
+
+	// Transient RBAC fields hydrated by HydrateUserRBAC for API responses and middleware
+	IsSuperAdmin         bool            `gorm:"-" json:"is_super_admin"`
+	HierarchyRank        int             `gorm:"-" json:"hierarchy_rank"`
+	EffectivePermissions map[string]bool `gorm:"-" json:"effective_permissions"`
+	CustomPermissions    map[string]bool `gorm:"-" json:"custom_permissions,omitempty"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
