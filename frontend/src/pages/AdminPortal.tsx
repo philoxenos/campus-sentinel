@@ -34,6 +34,7 @@ import type {
 } from '../types';
 import { api } from '../services/api';
 import { useSettings } from '../contexts/SettingsContext';
+import { hasModuleAccess } from '../config/modules';
 
 interface AdminPortalProps {
   user: User;
@@ -310,6 +311,11 @@ export function AdminPortal({
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('ALL');
   const [refreshing, setRefreshing] = useState(false);
+  const [graduating, setGraduating] = useState(false);
+  const [executingRetention, setExecutingRetention] = useState(false);
+
+  const canViewClasses = hasModuleAccess(user, 'admin_classes');
+  const canViewUsers = hasModuleAccess(user, 'admin_users');
 
   const onErrorRef = useRef(onError);
   useEffect(() => {
@@ -327,60 +333,74 @@ export function AdminPortal({
     ? newRole
     : assignableRoles[0] || 'STUDENT';
 
-  const loadSection = useCallback(async (active: AdminSection, quiet = false) => {
-    if (quiet) setRefreshing(true);
-    try {
-      if (active === 'USERS') {
-        const [uRes, cRes] = await Promise.all([api.admin.getUsers(), api.admin.getClasses()]);
-        setUsers(uRes.users || []);
-        setSuperAdminEmail(uRes.super_admin_email || '');
-        setClasses(cRes.classes || []);
-      } else if (active === 'CONSENTS') {
-        const [res, cRes] = await Promise.all([api.admin.getConsents(), api.admin.getClasses()]);
-        const list = res.students || [];
-        setConsents(list);
-        setClasses(cRes.classes || []);
-        const init: Record<
-          number,
-          { status: string; given_by: string; relationship: string; class_id: string }
-        > = {};
-        for (const s of list) {
-          const rec: ConsentRecord | undefined = s.user?.consent_record;
-          init[s.user_id] = {
-            status: rec?.status || 'PENDING',
-            given_by: rec?.given_by || '',
-            relationship: rec?.relationship || 'Parent/Guardian',
-            class_id: s.class_id ? String(s.class_id) : '',
-          };
+  const loadSection = useCallback(
+    async (active: AdminSection, quiet = false) => {
+      if (quiet) setRefreshing(true);
+      try {
+        if (active === 'USERS') {
+          const [uRes, cRes] = await Promise.all([
+            api.admin.getUsers(),
+            canViewClasses ? api.admin.getClasses() : Promise.resolve({ classes: [] }),
+          ]);
+          setUsers(uRes.users || []);
+          setSuperAdminEmail(uRes.super_admin_email || '');
+          setClasses(cRes.classes || []);
+        } else if (active === 'CONSENTS') {
+          const [res, cRes] = await Promise.all([
+            api.admin.getConsents(),
+            canViewClasses ? api.admin.getClasses() : Promise.resolve({ classes: [] }),
+          ]);
+          const list = res.students || [];
+          setConsents(list);
+          setClasses(cRes.classes || []);
+          const init: Record<
+            number,
+            { status: string; given_by: string; relationship: string; class_id: string }
+          > = {};
+          for (const s of list) {
+            const rec: ConsentRecord | undefined = s.user?.consent_record;
+            init[s.user_id] = {
+              status: rec?.status || 'PENDING',
+              given_by: rec?.given_by || '',
+              relationship: rec?.relationship || 'Parent/Guardian',
+              class_id: s.class_id ? String(s.class_id) : '',
+            };
+          }
+          setConsentDrafts(init);
+        } else if (active === 'CLASSES_CSV') {
+          const [cRes, uRes] = await Promise.all([
+            api.admin.getClasses(),
+            canViewUsers
+              ? api.admin.getUsers()
+              : Promise.resolve({ users: [], super_admin_email: '' }),
+          ]);
+          setClasses(cRes.classes || []);
+          setUsers(uRes.users || []);
+        } else if (active === 'SETTINGS') {
+          const res = await api.admin.getSettings();
+          setSettingsRows(res.settings || []);
+          const map: Record<string, string> = {};
+          for (const s of res.settings || []) map[s.key] = s.value;
+          setSettingsEdits(map);
+        } else if (active === 'LIBRARIES') {
+          const [vRes, qRes] = await Promise.all([api.admin.getVerses(), api.admin.getQuotes()]);
+          setVerses(vRes.verses || []);
+          setQuotes(qRes.quotes || []);
+        } else if (active === 'RETENTION') {
+          const res = await api.admin.previewRetention();
+          setRetPreview(res);
+        } else if (active === 'AUDIT') {
+          const res = await api.admin.getAuditLogs();
+          setAuditLogs(res.logs || []);
         }
-        setConsentDrafts(init);
-      } else if (active === 'CLASSES_CSV') {
-        const [cRes, uRes] = await Promise.all([api.admin.getClasses(), api.admin.getUsers()]);
-        setClasses(cRes.classes || []);
-        setUsers(uRes.users || []);
-      } else if (active === 'SETTINGS') {
-        const res = await api.admin.getSettings();
-        setSettingsRows(res.settings || []);
-        const map: Record<string, string> = {};
-        for (const s of res.settings || []) map[s.key] = s.value;
-        setSettingsEdits(map);
-      } else if (active === 'LIBRARIES') {
-        const [vRes, qRes] = await Promise.all([api.admin.getVerses(), api.admin.getQuotes()]);
-        setVerses(vRes.verses || []);
-        setQuotes(qRes.quotes || []);
-      } else if (active === 'RETENTION') {
-        const res = await api.admin.previewRetention();
-        setRetPreview(res);
-      } else if (active === 'AUDIT') {
-        const res = await api.admin.getAuditLogs();
-        setAuditLogs(res.logs || []);
+      } catch (err) {
+        onErrorRef.current(err instanceof Error ? err.message : 'Failed loading Admin view.');
+      } finally {
+        setRefreshing(false);
       }
-    } catch (err) {
-      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading Admin view.');
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
+    },
+    [canViewClasses, canViewUsers]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -598,12 +618,16 @@ export function AdminPortal({
   };
 
   const handleGraduateG12 = async () => {
+    if (graduating) return;
+    setGraduating(true);
     try {
       const res = await api.admin.graduateGrade12();
       onSuccess(`Graduated ${res.graduated_count} Grade 12 student accounts cleanly.`);
       await loadSection('CLASSES_CSV', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed graduating Grade 12.');
+    } finally {
+      setGraduating(false);
     }
   };
 
@@ -676,6 +700,8 @@ export function AdminPortal({
   };
 
   const handleExecuteRetention = async () => {
+    if (executingRetention) return;
+    setExecutingRetention(true);
     try {
       const res = await api.admin.executeRetention();
       onSuccess(
@@ -684,6 +710,8 @@ export function AdminPortal({
       await loadSection('RETENTION', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Retention execution failed.');
+    } finally {
+      setExecutingRetention(false);
     }
   };
 
@@ -785,8 +813,10 @@ export function AdminPortal({
                   {headerMeta.title}
                 </h1>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-2 border-[var(--up-maroon-border)]">
-                  <Lock className="w-4 h-4" />
-                  Zero Clinical Data Access · Least Privilege
+                  <Shield className="w-4 h-4" />
+                  {user.is_super_admin || user.role === 'ADMIN'
+                    ? 'Full System Access · Hierarchical Governance'
+                    : 'System Governance & Controls'}
                 </span>
                 {section === 'CONSENTS' && pendingConsentsCount > 0 && (
                   <span className="inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-gold)] text-[var(--up-gold-ink)] border-2 border-[var(--up-gold-lip)]">
@@ -833,10 +863,14 @@ export function AdminPortal({
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               <div className="space-y-1.5">
-                <label className="block text-base font-extrabold text-[var(--ink)]">
+                <label
+                  htmlFor="admin-create-email"
+                  className="block text-base font-extrabold text-[var(--ink)]"
+                >
                   Google Email Address *
                 </label>
                 <input
+                  id="admin-create-email"
                   type="email"
                   required
                   value={newEmail}
@@ -847,10 +881,14 @@ export function AdminPortal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-base font-extrabold text-[var(--ink)]">
+                <label
+                  htmlFor="admin-create-first"
+                  className="block text-base font-extrabold text-[var(--ink)]"
+                >
                   First Name *
                 </label>
                 <input
+                  id="admin-create-first"
                   type="text"
                   required
                   value={newFirst}
@@ -861,10 +899,14 @@ export function AdminPortal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-base font-extrabold text-[var(--ink)]">
+                <label
+                  htmlFor="admin-create-last"
+                  className="block text-base font-extrabold text-[var(--ink)]"
+                >
                   Last Name *
                 </label>
                 <input
+                  id="admin-create-last"
                   type="text"
                   required
                   value={newLast}
@@ -875,10 +917,14 @@ export function AdminPortal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-base font-extrabold text-[var(--ink)]">
+                <label
+                  htmlFor="admin-create-role"
+                  className="block text-base font-extrabold text-[var(--ink)]"
+                >
                   Assigned Role *
                 </label>
                 <select
+                  id="admin-create-role"
                   value={effectiveNewRole}
                   disabled={assignableRoles.length === 0}
                   onChange={(e) => setNewRole(e.target.value as Role)}
@@ -896,10 +942,14 @@ export function AdminPortal({
             {effectiveNewRole === 'STUDENT' && (
               <div className="rounded-2xl bg-[var(--up-green-soft)] border-2 border-[var(--up-green-border)] p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="block text-base font-extrabold text-[var(--up-green)]">
+                  <label
+                    htmlFor="admin-create-student-id"
+                    className="block text-base font-extrabold text-[var(--up-green)]"
+                  >
                     Student ID # (Optional)
                   </label>
                   <input
+                    id="admin-create-student-id"
                     type="text"
                     value={newStudentIdNum}
                     onChange={(e) => setNewStudentIdNum(e.target.value)}
@@ -908,15 +958,24 @@ export function AdminPortal({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-base font-extrabold text-[var(--up-green)]">
+                  <label
+                    htmlFor="admin-create-student-class"
+                    className="block text-base font-extrabold text-[var(--up-green)]"
+                  >
                     Section / Class (Optional)
                   </label>
                   <select
+                    id="admin-create-student-class"
                     value={newClassId}
+                    disabled={!canViewClasses}
                     onChange={(e) => setNewClassId(e.target.value)}
-                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--up-green-border)] bg-white text-base"
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--up-green-border)] bg-white text-base disabled:opacity-60"
                   >
-                    <option value="">Assign later in Consent Registry...</option>
+                    <option value="">
+                      {canViewClasses
+                        ? 'Assign later in Consent Registry...'
+                        : 'Section assignment requires Classes access (assign later)'}
+                    </option>
                     {classes.map((c) => (
                       <option key={c.id} value={c.id}>
                         Grade {c.grade_level} · {c.section_name} ({c.school_year})
@@ -930,10 +989,14 @@ export function AdminPortal({
             {effectiveNewRole === 'COUNSELOR' && (
               <div className="rounded-2xl bg-[var(--up-maroon-soft)] border-2 border-[var(--up-maroon-border)] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
                 <div className="space-y-1.5">
-                  <label className="block text-base font-extrabold text-[var(--up-maroon)]">
+                  <label
+                    htmlFor="admin-create-grade-start"
+                    className="block text-base font-extrabold text-[var(--up-maroon)]"
+                  >
                     Assigned Grade Start
                   </label>
                   <input
+                    id="admin-create-grade-start"
                     type="number"
                     min={7}
                     max={12}
@@ -943,10 +1006,14 @@ export function AdminPortal({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-base font-extrabold text-[var(--up-maroon)]">
+                  <label
+                    htmlFor="admin-create-grade-end"
+                    className="block text-base font-extrabold text-[var(--up-maroon)]"
+                  >
                     Assigned Grade End
                   </label>
                   <input
+                    id="admin-create-grade-end"
                     type="number"
                     min={7}
                     max={12}
@@ -1033,7 +1100,11 @@ export function AdminPortal({
               </div>
               <div className="relative w-full sm:w-80">
                 <Search className="w-5 h-5 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <label htmlFor="admin-user-search" className="sr-only">
+                  Search directory by name, email, or role
+                </label>
                 <input
+                  id="admin-user-search"
                   type="text"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
@@ -1237,7 +1308,11 @@ export function AdminPortal({
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative">
                 <Search className="w-5 h-5 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <label htmlFor="admin-consent-search" className="sr-only">
+                  Search student consent records
+                </label>
                 <input
+                  id="admin-consent-search"
                   type="text"
                   value={consentSearch}
                   onChange={(e) => setConsentSearch(e.target.value)}
@@ -1301,24 +1376,32 @@ export function AdminPortal({
                       </td>
 
                       <td className="py-4 px-4">
-                        <select
-                          value={d.class_id}
-                          aria-label={`Class for ${sp.user?.first_name} ${sp.user?.last_name}`}
-                          onChange={(e) =>
-                            setConsentDrafts((p) => ({
-                              ...p,
-                              [sp.user_id]: { ...d, class_id: e.target.value },
-                            }))
-                          }
-                          className="min-h-[48px] px-3 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
-                        >
-                          <option value="">Unassigned Class...</option>
-                          {classes.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              Grade {c.grade_level} · {c.section_name}
-                            </option>
-                          ))}
-                        </select>
+                        {canViewClasses ? (
+                          <select
+                            value={d.class_id}
+                            aria-label={`Class for ${sp.user?.first_name} ${sp.user?.last_name}`}
+                            onChange={(e) =>
+                              setConsentDrafts((p) => ({
+                                ...p,
+                                [sp.user_id]: { ...d, class_id: e.target.value },
+                              }))
+                            }
+                            className="min-h-[48px] px-3 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
+                          >
+                            <option value="">Unassigned Class...</option>
+                            {classes.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                Grade {c.grade_level} · {c.section_name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="inline-flex items-center px-3 py-1.5 rounded-2xl border border-[var(--border)] bg-[var(--canvas)] text-base font-semibold text-[var(--ink-muted)]">
+                            {sp.class
+                              ? `Grade ${sp.class.grade_level} · ${sp.class.section_name}`
+                              : 'Unassigned'}
+                          </span>
+                        )}
                       </td>
 
                       <td className="py-4 px-4">
@@ -1421,38 +1504,60 @@ export function AdminPortal({
                 className="space-y-3 border-b-2 border-[var(--border)] pb-5"
               >
                 <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="admin-class-grade" className="sr-only">
+                      Section Grade Level
+                    </label>
+                    <select
+                      id="admin-class-grade"
+                      value={newClassGrade}
+                      onChange={(e) => setNewClassGrade(Number(e.target.value))}
+                      className="w-full min-h-[48px] px-3.5 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"
+                    >
+                      {[7, 8, 9, 10, 11, 12].map((g) => (
+                        <option key={g} value={g}>
+                          Grade {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="admin-class-section" className="sr-only">
+                      Section Name
+                    </label>
+                    <input
+                      id="admin-class-section"
+                      type="text"
+                      required
+                      value={newClassSec}
+                      onChange={(e) => setNewClassSec(e.target.value)}
+                      placeholder="Section Name"
+                      className="w-full min-h-[48px] px-3.5 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="admin-class-adviser" className="sr-only">
+                    Assign Class Adviser
+                  </label>
                   <select
-                    value={newClassGrade}
-                    onChange={(e) => setNewClassGrade(Number(e.target.value))}
-                    className="min-h-[48px] px-3.5 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"
+                    id="admin-class-adviser"
+                    value={newClassAdviserId}
+                    onChange={(e) => setNewClassAdviserId(e.target.value)}
+                    className="w-full min-h-[48px] px-3.5 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
                   >
-                    {[7, 8, 9, 10, 11, 12].map((g) => (
-                      <option key={g} value={g}>
-                        Grade {g}
+                    <option value="">
+                      {canViewUsers
+                        ? 'Assign Class Adviser (Teacher)...'
+                        : 'Assign Class Adviser (Directory access needed)...'}
+                    </option>
+                    {teachersList.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.first_name} {t.last_name}
                       </option>
                     ))}
                   </select>
-                  <input
-                    type="text"
-                    required
-                    value={newClassSec}
-                    onChange={(e) => setNewClassSec(e.target.value)}
-                    placeholder="Section Name"
-                    className="min-h-[48px] px-3.5 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
-                  />
                 </div>
-                <select
-                  value={newClassAdviserId}
-                  onChange={(e) => setNewClassAdviserId(e.target.value)}
-                  className="w-full min-h-[48px] px-3.5 py-2 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
-                >
-                  <option value="">Assign Class Adviser (Teacher)...</option>
-                  {teachersList.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.first_name} {t.last_name}
-                    </option>
-                  ))}
-                </select>
                 <button
                   type="submit"
                   className="duo-btn duo-btn-maroon w-full min-h-[48px] px-4 py-2.5 text-base"
@@ -1481,11 +1586,14 @@ export function AdminPortal({
               <div className="pt-3 border-t-2 border-[var(--border)]">
                 <button
                   type="button"
+                  disabled={graduating}
                   onClick={() => void handleGraduateG12()}
                   className="duo-btn duo-btn-gold w-full min-h-[48px] px-4 py-2.5 text-base"
                 >
                   <GraduationCap className="w-5 h-5" />
-                  <span>Graduate Active Grade 12 Cohort</span>
+                  <span>
+                    {graduating ? 'Graduating Grade 12...' : 'Graduate Active Grade 12 Cohort'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1569,10 +1677,14 @@ export function AdminPortal({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
-                  <label className="block text-base font-extrabold text-[var(--ink)]">
+                  <label
+                    htmlFor="admin-csv-scope"
+                    className="block text-base font-extrabold text-[var(--ink)]"
+                  >
                     Import Scope
                   </label>
                   <select
+                    id="admin-csv-scope"
                     value={csvScope}
                     onChange={(e) =>
                       setCsvScope(e.target.value as 'WHOLE_SCHOOL' | 'SPECIFIC_GRADE')
@@ -1585,10 +1697,14 @@ export function AdminPortal({
                 </div>
                 {csvScope === 'SPECIFIC_GRADE' && (
                   <div className="space-y-1.5">
-                    <label className="block text-base font-extrabold text-[var(--ink)]">
+                    <label
+                      htmlFor="admin-csv-target-grade"
+                      className="block text-base font-extrabold text-[var(--ink)]"
+                    >
                       Target Grade Level
                     </label>
                     <select
+                      id="admin-csv-target-grade"
                       value={csvTargetGrade}
                       onChange={(e) => setCsvTargetGrade(Number(e.target.value))}
                       className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
@@ -1602,10 +1718,14 @@ export function AdminPortal({
                   </div>
                 )}
                 <div className="space-y-1.5">
-                  <label className="block text-base font-extrabold text-[var(--ink)]">
+                  <label
+                    htmlFor="admin-csv-school-year"
+                    className="block text-base font-extrabold text-[var(--ink)]"
+                  >
                     Target School Year
                   </label>
                   <input
+                    id="admin-csv-school-year"
                     type="text"
                     value={csvYear}
                     onChange={(e) => setCsvYearOverride(e.target.value)}
@@ -1979,36 +2099,54 @@ export function AdminPortal({
               className="space-y-3 border-b-2 border-[var(--border)] pb-5"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={vCat}
-                  onChange={(e) => setVCat(e.target.value)}
-                  className="min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"
-                >
-                  {['ANXIETY', 'SADNESS', 'ANGER', 'LONELINESS', 'HOPELESSNESS', 'GENERAL'].map(
-                    (c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    )
-                  )}
-                </select>
-                <input
-                  type="text"
+                <div>
+                  <label htmlFor="admin-verse-category" className="sr-only">
+                    Verse Emotion Category
+                  </label>
+                  <select
+                    id="admin-verse-category"
+                    value={vCat}
+                    onChange={(e) => setVCat(e.target.value)}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"
+                  >
+                    {['ANXIETY', 'SADNESS', 'ANGER', 'LONELINESS', 'HOPELESSNESS', 'GENERAL'].map(
+                      (c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="admin-verse-ref" className="sr-only">
+                    Scripture Reference
+                  </label>
+                  <input
+                    id="admin-verse-ref"
+                    type="text"
+                    required
+                    value={vRef}
+                    onChange={(e) => setVRef(e.target.value)}
+                    placeholder="Reference (e.g., Psalm 46:1)"
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="admin-verse-text" className="sr-only">
+                  Scripture Verse Text
+                </label>
+                <textarea
+                  id="admin-verse-text"
                   required
-                  value={vRef}
-                  onChange={(e) => setVRef(e.target.value)}
-                  placeholder="Reference (e.g., Psalm 46:1)"
-                  className="min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
+                  rows={3}
+                  value={vText}
+                  onChange={(e) => setVText(e.target.value)}
+                  placeholder="Public-domain WEB Scripture text..."
+                  className="w-full min-h-[88px] px-4 py-3 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
                 />
               </div>
-              <textarea
-                required
-                rows={3}
-                value={vText}
-                onChange={(e) => setVText(e.target.value)}
-                placeholder="Public-domain WEB Scripture text..."
-                className="w-full min-h-[88px] px-4 py-3 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
-              />
               <button type="submit" className="duo-btn duo-btn-maroon min-h-[48px] px-5 py-2.5 text-base">
                 <Plus className="w-5 h-5" />
                 <span>Add Verse</span>
@@ -2052,36 +2190,54 @@ export function AdminPortal({
               className="space-y-3 border-b-2 border-[var(--border)] pb-5"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={qCat}
-                  onChange={(e) => setQCat(e.target.value)}
-                  className="min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"
-                >
-                  {['ANXIETY', 'SADNESS', 'ANGER', 'LONELINESS', 'HOPELESSNESS', 'GENERAL'].map(
-                    (c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    )
-                  )}
-                </select>
-                <input
-                  type="text"
+                <div>
+                  <label htmlFor="admin-quote-category" className="sr-only">
+                    Quote Emotion Category
+                  </label>
+                  <select
+                    id="admin-quote-category"
+                    value={qCat}
+                    onChange={(e) => setQCat(e.target.value)}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"
+                  >
+                    {['ANXIETY', 'SADNESS', 'ANGER', 'LONELINESS', 'HOPELESSNESS', 'GENERAL'].map(
+                      (c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="admin-quote-attribution" className="sr-only">
+                    Quote Attribution
+                  </label>
+                  <input
+                    id="admin-quote-attribution"
+                    type="text"
+                    required
+                    value={qAttr}
+                    onChange={(e) => setQAttr(e.target.value)}
+                    placeholder="Attribution"
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="admin-quote-text" className="sr-only">
+                  Reflection Quote Text
+                </label>
+                <textarea
+                  id="admin-quote-text"
                   required
-                  value={qAttr}
-                  onChange={(e) => setQAttr(e.target.value)}
-                  placeholder="Attribution"
-                  className="min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
+                  rows={3}
+                  value={qText}
+                  onChange={(e) => setQText(e.target.value)}
+                  placeholder="Attributed inspiring quote..."
+                  className="w-full min-h-[88px] px-4 py-3 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
                 />
               </div>
-              <textarea
-                required
-                rows={3}
-                value={qText}
-                onChange={(e) => setQText(e.target.value)}
-                placeholder="Attributed inspiring quote..."
-                className="w-full min-h-[88px] px-4 py-3 rounded-2xl border-2 border-[var(--border)] bg-white text-base"
-              />
               <button type="submit" className="duo-btn duo-btn-green min-h-[48px] px-5 py-2.5 text-base">
                 <Plus className="w-5 h-5" />
                 <span>Add Quote</span>
@@ -2119,6 +2275,11 @@ export function AdminPortal({
       )}
 
       {/* RETENTION & DISPOSAL */}
+      {section === 'RETENTION' && !retPreview && (
+        <div className="duo-card p-8 text-center text-base font-bold text-[var(--ink-muted)] animate-fade-slide">
+          Loading data retention eligibility preview...
+        </div>
+      )}
       {section === 'RETENTION' && retPreview && (
         <div className="duo-card p-6 sm:p-7 space-y-6 animate-fade-slide">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2203,10 +2364,13 @@ export function AdminPortal({
           <div>
             <button
               type="button"
+              disabled={executingRetention}
               onClick={() => void handleExecuteRetention()}
               className="duo-btn duo-btn-maroon min-h-[48px] px-6 py-3 text-base"
             >
-              Execute Scheduled Retention Disposal (Confirmed)
+              {executingRetention
+                ? 'Executing Scheduled Retention Disposal...'
+                : 'Execute Scheduled Retention Disposal (Confirmed)'}
             </button>
           </div>
         </div>
@@ -2228,7 +2392,11 @@ export function AdminPortal({
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative">
                 <Search className="w-5 h-5 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <label htmlFor="admin-audit-search" className="sr-only">
+                  Filter security audit logs
+                </label>
                 <input
+                  id="admin-audit-search"
                   type="text"
                   value={auditSearch}
                   onChange={(e) => setAuditSearch(e.target.value)}
@@ -2236,7 +2404,11 @@ export function AdminPortal({
                   className="min-h-[48px] pl-11 pr-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base w-72"
                 />
               </div>
+              <label htmlFor="admin-audit-action" className="sr-only">
+                Filter by audit action type
+              </label>
               <select
+                id="admin-audit-action"
                 value={auditActionFilter}
                 onChange={(e) => setAuditActionFilter(e.target.value)}
                 className="min-h-[48px] px-4 py-2.5 rounded-2xl border-2 border-[var(--border)] bg-white text-base font-bold"

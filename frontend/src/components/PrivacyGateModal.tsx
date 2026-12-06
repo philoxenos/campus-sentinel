@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Lock, LogOut, ShieldCheck } from 'lucide-react';
 import type { ConsentRecord } from '../types';
 import { api } from '../services/api';
+import { useSettings } from '../contexts/SettingsContext';
 
 interface PrivacyGateModalProps {
   consent: ConsentRecord | null;
@@ -18,7 +19,9 @@ export function PrivacyGateModal({
   onLogout,
   onError,
 }: PrivacyGateModalProps) {
+  const { settings } = useSettings();
   const [submitting, setSubmitting] = useState(false);
+  const portalTitle = settings.system_title?.trim() || 'this portal';
 
   const status = consent?.status || 'PENDING';
   const assentDone = Boolean(consent?.student_assent);
@@ -66,7 +69,7 @@ export function PrivacyGateModal({
                   Parent or Guardian Consent Required ({status})
                 </p>
                 <p className="text-[17px] text-[var(--ink)] leading-relaxed">
-                  To protect student privacy and uphold national data privacy standards, Campus Sentinel wellness,
+                  To protect student privacy and uphold national data privacy standards, {portalTitle} wellness,
                   Kudos Wall, Vent Space, and peer support features require signed parent or legal guardian consent
                   verified by the school registrar or Guidance Office.
                 </p>
@@ -83,7 +86,7 @@ export function PrivacyGateModal({
               </div>
               <div className="space-y-3 bg-[var(--canvas)] p-5 rounded-2xl border-2 border-[var(--border)]">
                 <p className="text-lg font-extrabold text-[var(--ink)]">
-                  Your Rights &amp; How Campus Sentinel Protects You:
+                  Your Rights &amp; How {portalTitle} Protects You:
                 </p>
                 <ul className="list-disc pl-6 space-y-2.5 text-[17px] text-[var(--ink)] leading-relaxed">
                   <li>

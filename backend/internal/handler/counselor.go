@@ -474,7 +474,21 @@ func CreateExternalConcern(c *gin.Context) {
 	c.JSON(http.StatusCreated, report)
 }
 
+func counselorCanAccessConcern(u model.User, rpt model.ConcernReport) bool {
+	if u.Role != model.RoleCounselor || u.AssignedGradeStart == nil || u.AssignedGradeEnd == nil {
+		return true
+	}
+	if rpt.AssignedCounselorID != nil && *rpt.AssignedCounselorID == u.ID {
+		return true
+	}
+	if rpt.SubjectGradeLevel == nil {
+		return true
+	}
+	return counselorCanAccessGrade(u, *rpt.SubjectGradeLevel)
+}
+
 func UpdateCounselorConcern(c *gin.Context) {
+	u, _ := getCurrentUser(c)
 	idInt, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid concern ID"})
@@ -483,6 +497,10 @@ func UpdateCounselorConcern(c *gin.Context) {
 	var rpt model.ConcernReport
 	if err := database.DB.First(&rpt, idInt).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Concern report not found"})
+		return
+	}
+	if !counselorCanAccessConcern(u, rpt) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Concern report belongs to a grade level outside your counselor grade-pair assignment"})
 		return
 	}
 
@@ -590,6 +608,7 @@ func CreateCounselingCase(c *gin.Context) {
 }
 
 func UpdateCounselingCase(c *gin.Context) {
+	u, _ := getCurrentUser(c)
 	idInt, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid case ID"})
@@ -598,6 +617,10 @@ func UpdateCounselingCase(c *gin.Context) {
 	var cs model.CounselingCase
 	if err := database.DB.First(&cs, idInt).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Counseling case not found"})
+		return
+	}
+	if _, statusCode, errMsg := verifyCounselorStudentAccess(u, cs.StudentID); errMsg != "" {
+		c.JSON(statusCode, gin.H{"error": errMsg})
 		return
 	}
 
@@ -656,6 +679,10 @@ func CreateCaseEncounter(c *gin.Context) {
 	var cs model.CounselingCase
 	if err := database.DB.First(&cs, idInt).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Case not found"})
+		return
+	}
+	if _, statusCode, errMsg := verifyCounselorStudentAccess(u, cs.StudentID); errMsg != "" {
+		c.JSON(statusCode, gin.H{"error": errMsg})
 		return
 	}
 

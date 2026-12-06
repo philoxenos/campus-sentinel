@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, ShieldCheck, X } from 'lucide-react';
 import type { User } from '../types';
 import { api } from '../services/api';
@@ -35,9 +35,24 @@ export function ProfileModal({
   const [avatarURL, setAvatarURL] = useState(user.avatar_url || AVATAR_PRESETS[0]);
   const [saving, setSaving] = useState(false);
 
-  const portalLabel = settings.school_short_name
-    ? `${settings.school_short_name} Campus Sentinel`
-    : 'Campus Sentinel';
+  const systemTitle = settings.system_title?.trim();
+  const schoolShort = settings.school_short_name?.trim();
+  const portalLabel = systemTitle
+    ? schoolShort
+      ? `${schoolShort} ${systemTitle}`
+      : systemTitle
+    : schoolShort || 'this portal';
+
+  useEffect(() => {
+    if (isFirstTime || !onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isFirstTime, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,11 +79,20 @@ export function ProfileModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-xs p-4">
-      <div className="duo-card w-full max-w-xl max-h-[92vh] overflow-y-auto animate-duo-pop">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-xs p-4"
+      onClick={!isFirstTime && onClose ? onClose : undefined}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-modal-title"
+        className="duo-card w-full max-w-xl max-h-[92vh] overflow-y-auto animate-duo-pop"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="px-6 py-5 bg-[var(--up-maroon)] text-white border-b-4 border-[var(--up-maroon-lip)] flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="text-2xl font-extrabold leading-tight">
+            <h2 id="profile-modal-title" className="text-2xl font-extrabold leading-tight">
               {isFirstTime ? 'Complete Your School Profile' : 'Edit Profile & Account'}
             </h2>
             <p className="text-base text-rose-100 mt-0.5 truncate">

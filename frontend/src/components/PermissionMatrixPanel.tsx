@@ -85,6 +85,13 @@ function getLockStatusMeta(u: RBACMatrixUser) {
         Icon: Lock,
       };
     default:
+      if (!u.can_edit_permissions) {
+        return {
+          label: 'Protected — Read Only',
+          badgeClass: 'bg-stone-100 text-stone-700 border-stone-300',
+          Icon: Lock,
+        };
+      }
       return {
         label: 'Editable',
         badgeClass: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
@@ -101,7 +108,7 @@ export function PermissionMatrixPanel({
   const [matrix, setMatrix] = useState<RBACMatrixResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [savingUserId, setSavingUserId] = useState<number | null>(null);
+  const [savingUserIds, setSavingUserIds] = useState<Record<number, boolean>>({});
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | Role>('ALL');
@@ -233,7 +240,7 @@ export function PermissionMatrixPanel({
 
   const handleSaveUser = async (u: RBACMatrixUser) => {
     const userDraft = drafts[u.id];
-    if (!userDraft || !u.can_edit_permissions) return;
+    if (!userDraft || !u.can_edit_permissions || savingUserIds[u.id]) return;
 
     const changedPayload: Record<string, boolean> = {};
     for (const def of catalog) {
@@ -246,7 +253,7 @@ export function PermissionMatrixPanel({
     }
     if (Object.keys(changedPayload).length === 0) return;
 
-    setSavingUserId(u.id);
+    setSavingUserIds((prev) => ({ ...prev, [u.id]: true }));
     try {
       await api.rbac.updateUserPermissions(u.id, { permissions: changedPayload });
       handleDiscardUserDraft(u.id);
@@ -259,13 +266,17 @@ export function PermissionMatrixPanel({
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed saving permission changes.');
     } finally {
-      setSavingUserId(null);
+      setSavingUserIds((prev) => {
+        const next = { ...prev };
+        delete next[u.id];
+        return next;
+      });
     }
   };
 
   const handleResetToDefaults = async (u: RBACMatrixUser) => {
-    if (!u.can_reset_to_default) return;
-    setSavingUserId(u.id);
+    if (!u.can_reset_to_default || savingUserIds[u.id]) return;
+    setSavingUserIds((prev) => ({ ...prev, [u.id]: true }));
     try {
       await api.rbac.updateUserPermissions(u.id, { reset_to_default: true });
       handleDiscardUserDraft(u.id);
@@ -274,7 +285,11 @@ export function PermissionMatrixPanel({
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed restoring role defaults.');
     } finally {
-      setSavingUserId(null);
+      setSavingUserIds((prev) => {
+        const next = { ...prev };
+        delete next[u.id];
+        return next;
+      });
     }
   };
 
@@ -358,6 +373,7 @@ export function PermissionMatrixPanel({
               <Search className="w-5 h-5 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
+                aria-label="Search accounts by name, email, or role"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search by name, email, or role..."
@@ -373,6 +389,7 @@ export function PermissionMatrixPanel({
                   <button
                     key={rf.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setRoleFilter(rf.id)}
                     className={`duo-btn min-h-[48px] px-4 py-2 text-base ${
                       active ? 'duo-btn-maroon' : 'duo-btn-outline'
@@ -396,7 +413,7 @@ export function PermissionMatrixPanel({
 
           <div
             className="flex flex-wrap items-center gap-2 pt-2 border-t-2 border-[var(--border)]"
-            role="tablist"
+            role="group"
             aria-label="Filter permission columns by domain"
           >
             {DOMAIN_TABS.map((dt) => {
@@ -406,8 +423,7 @@ export function PermissionMatrixPanel({
                 <button
                   key={dt.id}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-pressed={active}
                   onClick={() => setDomainTab(dt.id)}
                   className={`duo-btn min-h-[48px] px-4 py-2 text-base ${
                     active ? 'duo-btn-green' : 'duo-btn-outline'
@@ -509,7 +525,7 @@ export function PermissionMatrixPanel({
                       userDraft[d.key] !== undefined &&
                       userDraft[d.key] !== Boolean(savedPerms[d.key])
                   );
-                  const isSaving = savingUserId === u.id;
+                  const isSaving = Boolean(savingUserIds[u.id]);
                   const hasCustomOverrides = Object.keys(u.custom_permissions || {}).length > 0;
                   const enabledCount = catalog.filter((d) => {
                     const val =

@@ -14,7 +14,7 @@ import {
 import type { ModuleKey, User } from '../types';
 import { CampusLogo } from './CampusLogo';
 import { useSettings } from '../contexts/SettingsContext';
-import { getPermittedDomainsForUser, MODULE_BY_KEY } from '../config/modules';
+import { getPermittedDomainsForUser, hasModuleAccess, MODULE_BY_KEY } from '../config/modules';
 
 const SIDEBAR_COLLAPSED_KEY = 'campus_sentinel_sidebar_collapsed';
 
@@ -78,7 +78,8 @@ export function SidebarShell({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const permittedDomains = useMemo(() => getPermittedDomainsForUser(user), [user]);
-  const activeInfo = MODULE_BY_KEY[activeModule];
+  const hasActiveAccess = hasModuleAccess(user, activeModule);
+  const activeInfo = hasActiveAccess ? MODULE_BY_KEY[activeModule] : undefined;
   const ActiveIcon = activeInfo?.icon;
   const canDemoSwitch =
     authConfig.demo_mode && (user.hierarchy_rank >= 4 || user.role === 'ADMIN');
@@ -411,12 +412,12 @@ export function SidebarShell({
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="font-display text-lg sm:text-xl font-black text-[var(--ink)] tracking-tight truncate">
-                  {activeInfo?.label || 'Workspace'}
+                  {activeInfo ? activeInfo.label : 'No Active Modules'}
                 </h1>
                 {renderRoleBadge()}
               </div>
               <p className="text-sm font-semibold text-[var(--ink-muted)] truncate hidden sm:block">
-                {activeInfo?.domainLabel || settings.system_title || 'Campus Sentinel'} ·{' '}
+                {activeInfo?.domainLabel || settings.system_title || 'Workspace'} ·{' '}
                 {settings.school_short_name || 'UPIS'}
               </p>
             </div>

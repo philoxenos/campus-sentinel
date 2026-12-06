@@ -389,7 +389,7 @@ export function PublicConcernPage({ onBackToLogin, onSuccess, onError }: PublicC
                   <Mail className="w-5 h-5 text-[var(--up-green)] shrink-0" />
                   <a
                     href={`mailto:${settings.guidance_office_email}`}
-                    className="font-bold text-[var(--up-maroon)] underline underline-offset-4 hover:text-[var(--up-maroon-hover)]"
+                    className="font-bold text-[var(--up-maroon)] underline underline-offset-4 hover:text-[var(--up-maroon-hover)] break-all"
                   >
                     {settings.guidance_office_email}
                   </a>

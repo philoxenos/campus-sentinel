@@ -172,6 +172,16 @@ export function CounselorPortal({
   const [auditLogs, setAuditLogs] = useState<ClinicalAuditLog[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
+  // In-flight action guards
+  const [resolvingFlags, setResolvingFlags] = useState(false);
+  const [reviewingEntryIds, setReviewingEntryIds] = useState<Record<number, boolean>>({});
+  const [replyingThreadIds, setReplyingThreadIds] = useState<Record<number, boolean>>({});
+  const [submittingExtConcern, setSubmittingExtConcern] = useState(false);
+  const [savingConcernIds, setSavingConcernIds] = useState<Record<number, boolean>>({});
+  const [creatingCase, setCreatingCase] = useState(false);
+  const [savingCaseEdit, setSavingCaseEdit] = useState(false);
+  const [addingEncounter, setAddingEncounter] = useState(false);
+
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
@@ -252,6 +262,8 @@ export function CounselorPortal({
   };
 
   const handleResolveFlags = async (studentId: number) => {
+    if (resolvingFlags) return;
+    setResolvingFlags(true);
     try {
       const res = await api.counselor.resolveFlags(studentId);
       onSuccess(`Student flags reviewed (Updated Tier: ${res.risk_evaluation.risk_level}).`);
@@ -261,22 +273,33 @@ export function CounselorPortal({
       }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed resolving flags.');
+    } finally {
+      setResolvingFlags(false);
     }
   };
 
   const handleReviewVentEntry = async (entryId: number) => {
+    if (reviewingEntryIds[entryId]) return;
+    setReviewingEntryIds((p) => ({ ...p, [entryId]: true }));
     try {
       await api.counselor.reviewVentEntry(entryId);
       onSuccess('Vent entry marked as reviewed.');
       await loadView('VENT', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed marking vent entry.');
+    } finally {
+      setReviewingEntryIds((p) => {
+        const next = { ...p };
+        delete next[entryId];
+        return next;
+      });
     }
   };
 
   const handleReplyVent = async (threadId: number) => {
     const content = replyTextMap[threadId]?.trim();
-    if (!content) return;
+    if (!content || replyingThreadIds[threadId]) return;
+    setReplyingThreadIds((p) => ({ ...p, [threadId]: true }));
     try {
       await api.counselor.replyVentThread(threadId, content);
       setReplyTextMap((p) => ({ ...p, [threadId]: '' }));
@@ -284,12 +307,19 @@ export function CounselorPortal({
       await loadView('VENT', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed sending reply.');
+    } finally {
+      setReplyingThreadIds((p) => {
+        const next = { ...p };
+        delete next[threadId];
+        return next;
+      });
     }
   };
 
   const handleExternalConcern = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!extName.trim() || !extDetails.trim()) return;
+    if (submittingExtConcern || !extName.trim() || !extDetails.trim()) return;
+    setSubmittingExtConcern(true);
     try {
       await api.counselor.createExternalConcern({
         subject_student_id: extStudent?.id,
@@ -308,16 +338,37 @@ export function CounselorPortal({
       await loadView('CONCERNS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed saving external concern.');
+    } finally {
+      setSubmittingExtConcern(false);
     }
+  };
+
+  const updateConcernDraft = (
+    rpt: ConcernReport,
+    patch: Partial<{ status: string; gc_notes: string; teacher_id: string; disclose: boolean }>
+  ) => {
+    setConcEditMap((p) => {
+      const current = p[rpt.id] || {
+        status: rpt.status,
+        gc_notes: rpt.gc_notes || '',
+        teacher_id: rpt.escalated_teacher_id ? String(rpt.escalated_teacher_id) : '',
+        disclose: Boolean(rpt.disclose_reporter_identity),
+      };
+      return {
+        ...p,
+        [rpt.id]: { ...current, ...patch },
+      };
+    });
   };
 
   const handleSaveConcernTriage = async (id: number, escalate: boolean) => {
     const draft = concEditMap[id];
-    if (!draft) return;
+    if (!draft || savingConcernIds[id]) return;
     if (escalate && !draft.teacher_id) {
       onError('Select an Advisory Teacher before escalating.');
       return;
     }
+    setSavingConcernIds((p) => ({ ...p, [id]: true }));
     try {
       await api.counselor.updateConcern(id, {
         status: escalate ? 'ESCALATED' : draft.status,
@@ -330,15 +381,23 @@ export function CounselorPortal({
       await loadView('CONCERNS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed updating concern.');
+    } finally {
+      setSavingConcernIds((p) => {
+        const next = { ...p };
+        delete next[id];
+        return next;
+      });
     }
   };
 
   const handleCreateCase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingCase) return;
     if (!caseStudent || !caseTitle.trim() || !caseNotes.trim()) {
       onError('Select student and complete case title and confidential notes.');
       return;
     }
+    setCreatingCase(true);
     try {
       await api.counselor.createCase({
         student_id: caseStudent.id,
@@ -354,12 +413,15 @@ export function CounselorPortal({
       await loadView('CASES', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed creating case.');
+    } finally {
+      setCreatingCase(false);
     }
   };
 
   const handleSaveCaseEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCase) return;
+    if (!editingCase || savingCaseEdit) return;
+    setSavingCaseEdit(true);
     try {
       const updated = await api.counselor.updateCase(editingCase.id, {
         case_title: editingCase.case_title,
@@ -374,11 +436,14 @@ export function CounselorPortal({
       await loadView('CASES', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed updating case.');
+    } finally {
+      setSavingCaseEdit(false);
     }
   };
 
   const handleAddEncounter = async (caseId: number) => {
-    if (!encNotes.trim()) return;
+    if (!encNotes.trim() || addingEncounter) return;
+    setAddingEncounter(true);
     try {
       await api.counselor.addCaseEncounter(caseId, {
         mode: encMode,
@@ -387,14 +452,18 @@ export function CounselorPortal({
       });
       setEncNotes('');
       onSuccess('Session encounter appended.');
-      await loadView('CASES', true);
-      if (editingCase && editingCase.id === caseId) {
-        const res = await api.counselor.getCases();
-        const fresh = (res.cases || []).find((c) => c.id === caseId) || null;
-        setEditingCase(fresh);
-      }
+      const res = await api.counselor.getCases();
+      const freshCases = res.cases || [];
+      setCases(freshCases);
+      setEditingCase((prev) =>
+        prev && prev.id === caseId
+          ? freshCases.find((c) => c.id === caseId) || prev
+          : prev
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed adding encounter.');
+    } finally {
+      setAddingEncounter(false);
     }
   };
 
@@ -734,11 +803,14 @@ export function CounselorPortal({
                         {entry.flagged && !entry.reviewed_at && (
                           <button
                             type="button"
+                            disabled={Boolean(reviewingEntryIds[entry.id])}
                             onClick={() => void handleReviewVentEntry(entry.id)}
                             className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-base font-extrabold text-[var(--up-maroon)]"
                           >
                             <CheckCircle2 className="w-4 h-4" />
-                            <span>Mark Reviewed</span>
+                            <span>
+                              {reviewingEntryIds[entry.id] ? 'Marking...' : 'Mark Reviewed'}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -763,11 +835,14 @@ export function CounselorPortal({
                   />
                   <button
                     type="button"
+                    disabled={
+                      Boolean(replyingThreadIds[th.id]) || !(replyTextMap[th.id] || '').trim()
+                    }
                     onClick={() => void handleReplyVent(th.id)}
                     className="duo-btn duo-btn-green min-h-[48px] px-6 py-2.5 text-base font-extrabold shrink-0"
                   >
                     <Send className="w-5 h-5" />
-                    <span>Reply</span>
+                    <span>{replyingThreadIds[th.id] ? 'Sending...' : 'Reply'}</span>
                   </button>
                 </div>
               </div>
@@ -891,9 +966,10 @@ export function CounselorPortal({
 
             <button
               type="submit"
+              disabled={submittingExtConcern}
               className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
             >
-              Log External Concern
+              {submittingExtConcern ? 'Logging Concern...' : 'Log External Concern'}
             </button>
           </form>
 
@@ -950,12 +1026,7 @@ export function CounselorPortal({
                       <select
                         aria-label={`Triage status for ${rpt.tracking_code}`}
                         value={draft.status}
-                        onChange={(e) =>
-                          setConcEditMap((p) => ({
-                            ...p,
-                            [rpt.id]: { ...draft, status: e.target.value },
-                          }))
-                        }
+                        onChange={(e) => updateConcernDraft(rpt, { status: e.target.value })}
                         className="min-h-[48px] text-base px-3.5 py-2.5 rounded-xl border-2 bg-white"
                       >
                         <option value="SUBMITTED">Submitted</option>
@@ -968,12 +1039,7 @@ export function CounselorPortal({
                       <select
                         aria-label={`Escalation teacher for ${rpt.tracking_code}`}
                         value={draft.teacher_id}
-                        onChange={(e) =>
-                          setConcEditMap((p) => ({
-                            ...p,
-                            [rpt.id]: { ...draft, teacher_id: e.target.value },
-                          }))
-                        }
+                        onChange={(e) => updateConcernDraft(rpt, { teacher_id: e.target.value })}
                         className="min-h-[48px] text-base px-3.5 py-2.5 rounded-xl border-2 bg-white"
                       >
                         <option value="">Escalate to Advisory Teacher...</option>
@@ -988,12 +1054,7 @@ export function CounselorPortal({
                         <input
                           type="checkbox"
                           checked={draft.disclose}
-                          onChange={(e) =>
-                            setConcEditMap((p) => ({
-                              ...p,
-                              [rpt.id]: { ...draft, disclose: e.target.checked },
-                            }))
-                          }
+                          onChange={(e) => updateConcernDraft(rpt, { disclose: e.target.checked })}
                           className="w-5 h-5 rounded accent-[var(--up-maroon)] shrink-0"
                         />
                         <span>Disclose Reporter Identity</span>
@@ -1005,28 +1066,25 @@ export function CounselorPortal({
                         type="text"
                         aria-label={`Guidance notes for ${rpt.tracking_code}`}
                         value={draft.gc_notes}
-                        onChange={(e) =>
-                          setConcEditMap((p) => ({
-                            ...p,
-                            [rpt.id]: { ...draft, gc_notes: e.target.value },
-                          }))
-                        }
+                        onChange={(e) => updateConcernDraft(rpt, { gc_notes: e.target.value })}
                         placeholder="Guidance triage notes or teacher directive..."
                         className="flex-1 min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
                       <button
                         type="button"
+                        disabled={Boolean(savingConcernIds[rpt.id])}
                         onClick={() => void handleSaveConcernTriage(rpt.id, false)}
                         className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base font-extrabold shrink-0"
                       >
-                        Save
+                        {savingConcernIds[rpt.id] ? 'Saving...' : 'Save'}
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(savingConcernIds[rpt.id])}
                         onClick={() => void handleSaveConcernTriage(rpt.id, true)}
                         className="duo-btn duo-btn-gold min-h-[48px] px-5 py-2.5 text-base font-extrabold shrink-0"
                       >
-                        Escalate
+                        {savingConcernIds[rpt.id] ? 'Saving...' : 'Escalate'}
                       </button>
                     </div>
                   </div>
@@ -1122,9 +1180,10 @@ export function CounselorPortal({
 
             <button
               type="submit"
+              disabled={creatingCase}
               className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
             >
-              Create Counseling Case
+              {creatingCase ? 'Creating Case...' : 'Create Counseling Case'}
             </button>
           </form>
 
@@ -1337,10 +1396,11 @@ export function CounselorPortal({
               <div className="flex flex-wrap items-center gap-3 shrink-0">
                 <button
                   type="button"
+                  disabled={resolvingFlags}
                   onClick={() => void handleResolveFlags(profileModal.student.id)}
                   className="duo-btn duo-btn-green min-h-[48px] px-4 py-2 text-base font-extrabold"
                 >
-                  Resolve All Pending Flags
+                  {resolvingFlags ? 'Resolving Flags...' : 'Resolve All Pending Flags'}
                 </button>
                 <button
                   type="button"
@@ -1621,9 +1681,10 @@ export function CounselorPortal({
 
                 <button
                   type="submit"
+                  disabled={savingCaseEdit}
                   className="duo-btn duo-btn-green min-h-[48px] px-6 py-2.5 text-base font-extrabold"
                 >
-                  Save Case Updates
+                  {savingCaseEdit ? 'Saving Updates...' : 'Save Case Updates'}
                 </button>
               </form>
 
@@ -1652,10 +1713,11 @@ export function CounselorPortal({
                   />
                   <button
                     type="button"
+                    disabled={addingEncounter || !encNotes.trim()}
                     onClick={() => void handleAddEncounter(editingCase.id)}
                     className="duo-btn duo-btn-maroon min-h-[48px] px-5 py-2.5 text-base font-extrabold shrink-0"
                   >
-                    Add Encounter
+                    {addingEncounter ? 'Adding...' : 'Add Encounter'}
                   </button>
                 </div>
 

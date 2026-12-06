@@ -173,6 +173,11 @@ export function PrincipalPortal({
       </div>
 
       {/* OVERVIEW */}
+      {activeView === 'OVERVIEW' && !summary && (
+        <div className="duo-card p-8 text-center text-base font-bold text-[var(--ink-muted)] animate-fade-slide">
+          Loading school overview metrics...
+        </div>
+      )}
       {activeView === 'OVERVIEW' && summary && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">

@@ -137,6 +137,12 @@ export function TeacherPortal({
   const [swcRecMap, setSwcRecMap] = useState<Record<number, string>>({});
 
   const [submittingId, setSubmittingId] = useState<number | null>(null);
+  const [loggingAbsence, setLoggingAbsence] = useState(false);
+  const [deletingAbsenceIds, setDeletingAbsenceIds] = useState<Record<number, boolean>>({});
+  const [loggingMoodFlag, setLoggingMoodFlag] = useState(false);
+  const [creatingObs, setCreatingObs] = useState(false);
+  const [creatingConcern, setCreatingConcern] = useState(false);
+  const [filingIncident, setFilingIncident] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const onErrorRef = useRef(onError);
@@ -203,7 +209,8 @@ export function TeacherPortal({
 
   const handleLogAbsence = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!absStudentId) return;
+    if (!absStudentId || loggingAbsence) return;
+    setLoggingAbsence(true);
     try {
       const res = await api.teacher.logAbsence({
         student_id: Number(absStudentId),
@@ -216,22 +223,33 @@ export function TeacherPortal({
       await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed logging absence.');
+    } finally {
+      setLoggingAbsence(false);
     }
   };
 
   const handleDeleteAbsence = async (id: number) => {
+    if (deletingAbsenceIds[id]) return;
+    setDeletingAbsenceIds((p) => ({ ...p, [id]: true }));
     try {
       await api.teacher.deleteAbsence(id);
       onSuccess('Absence entry removed.');
       await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed removing absence.');
+    } finally {
+      setDeletingAbsenceIds((p) => {
+        const next = { ...p };
+        delete next[id];
+        return next;
+      });
     }
   };
 
   const handleLogMoodFlag = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!moodStudentId) return;
+    if (!moodStudentId || loggingMoodFlag) return;
+    setLoggingMoodFlag(true);
     try {
       const res = await api.teacher.logMoodFlag({
         student_id: Number(moodStudentId),
@@ -243,15 +261,19 @@ export function TeacherPortal({
       await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed flagging mood.');
+    } finally {
+      setLoggingMoodFlag(false);
     }
   };
 
   const handleCreateObs = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingObs) return;
     if (!obsStudent || !obsDetails.trim()) {
       onError('Select a student and describe the behavioral observation.');
       return;
     }
+    setCreatingObs(true);
     try {
       await api.teacher.createObservation({
         student_id: obsStudent.id,
@@ -265,15 +287,19 @@ export function TeacherPortal({
       await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed logging observation.');
+    } finally {
+      setCreatingObs(false);
     }
   };
 
   const handleCreateConcern = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingConcern) return;
     if (!concStudent || !concDetails.trim()) {
       onError('Select a student and provide concern details.');
       return;
     }
+    setCreatingConcern(true);
     try {
       const created = await api.concerns.create({
         subject_student_id: concStudent.id,
@@ -288,15 +314,19 @@ export function TeacherPortal({
       await loadView('CONCERNS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed submitting concern.');
+    } finally {
+      setCreatingConcern(false);
     }
   };
 
   const handleFileFormal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (filingIncident) return;
     if (!incStudent || !incTitle.trim() || !incDesc.trim()) {
       onError('Student, incident title, and description are required.');
       return;
     }
+    setFilingIncident(true);
     try {
       const created = await api.incidents.fileFormal({
         student_id: incStudent.id,
@@ -314,6 +344,8 @@ export function TeacherPortal({
       await loadView('INCIDENT_FILE', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed filing formal incident.');
+    } finally {
+      setFilingIncident(false);
     }
   };
 
@@ -529,10 +561,10 @@ export function TeacherPortal({
 
               <button
                 type="submit"
-                disabled={!absStudentId}
+                disabled={!absStudentId || loggingAbsence}
                 className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
               >
-                Record Absence
+                {loggingAbsence ? 'Recording Absence...' : 'Record Absence'}
               </button>
             </form>
 
@@ -655,6 +687,7 @@ export function TeacherPortal({
                         </div>
                         <button
                           type="button"
+                          disabled={Boolean(deletingAbsenceIds[a.id])}
                           onClick={() => void handleDeleteAbsence(a.id)}
                           aria-label={`Delete absence entry on ${a.absence_date}`}
                           title="Delete Absence Entry"
@@ -751,10 +784,10 @@ export function TeacherPortal({
 
               <button
                 type="submit"
-                disabled={!moodStudentId}
+                disabled={!moodStudentId || loggingMoodFlag}
                 className="duo-btn duo-btn-green w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
               >
-                Submit Observed Mood Flag
+                {loggingMoodFlag ? 'Submitting Flag...' : 'Submit Observed Mood Flag'}
               </button>
             </form>
 
@@ -885,9 +918,10 @@ export function TeacherPortal({
 
               <button
                 type="submit"
+                disabled={creatingObs}
                 className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
               >
-                Record Observation
+                {creatingObs ? 'Recording Observation...' : 'Record Observation'}
               </button>
             </form>
 
@@ -1008,9 +1042,10 @@ export function TeacherPortal({
 
               <button
                 type="submit"
+                disabled={creatingConcern}
                 className="duo-btn duo-btn-green w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
               >
-                Submit Concern to Counselor
+                {creatingConcern ? 'Submitting Concern...' : 'Submit Concern to Counselor'}
               </button>
             </form>
 
@@ -1234,9 +1269,10 @@ export function TeacherPortal({
 
             <button
               type="submit"
+              disabled={filingIncident}
               className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
             >
-              Submit Formal Incident to GLC
+              {filingIncident ? 'Filing Formal Incident...' : 'Submit Formal Incident to GLC'}
             </button>
           </form>
 

@@ -90,25 +90,31 @@ export function SafetyHotlinesModal({ open, onClose }: SafetyHotlinesModalProps)
               <PhoneCall className="w-5 h-5 text-[var(--up-green)] shrink-0" />
               <span>Guidance &amp; Counseling Office Support</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[17px] text-[var(--ink)]">
-              {settings.guidance_office_location && (
-                <div className="flex items-start gap-2.5">
-                  <MapPin className="w-5 h-5 text-[var(--up-maroon)] shrink-0 mt-1" />
-                  <span>{settings.guidance_office_location}</span>
-                </div>
-              )}
-              {settings.guidance_office_email && (
-                <div className="flex items-start gap-2.5">
-                  <Mail className="w-5 h-5 text-[var(--up-green)] shrink-0 mt-1" />
-                  <a
-                    href={`mailto:${settings.guidance_office_email}`}
-                    className="font-bold text-[var(--up-maroon)] underline underline-offset-4 hover:text-[var(--up-maroon-hover)] break-all"
-                  >
-                    {settings.guidance_office_email}
-                  </a>
-                </div>
-              )}
-            </div>
+            {settings.guidance_office_location || settings.guidance_office_email ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[17px] text-[var(--ink)]">
+                {settings.guidance_office_location && (
+                  <div className="flex items-start gap-2.5">
+                    <MapPin className="w-5 h-5 text-[var(--up-maroon)] shrink-0 mt-1" />
+                    <span>{settings.guidance_office_location}</span>
+                  </div>
+                )}
+                {settings.guidance_office_email && (
+                  <div className="flex items-start gap-2.5">
+                    <Mail className="w-5 h-5 text-[var(--up-green)] shrink-0 mt-1" />
+                    <a
+                      href={`mailto:${settings.guidance_office_email}`}
+                      className="font-bold text-[var(--up-maroon)] underline underline-offset-4 hover:text-[var(--up-maroon-hover)] break-all"
+                    >
+                      {settings.guidance_office_email}
+                    </a>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-[17px] text-[var(--ink-muted)]">
+                Contact the school administration office for Guidance Counseling hours and office details.
+              </p>
+            )}
           </div>
 
           <div className="flex justify-end pt-1">

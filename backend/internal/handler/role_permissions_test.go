@@ -908,4 +908,106 @@ func TestCounselorDirectWriteEndpointsEnforceStudentRoleAndGradeScope(t *testing
 	if wCaseIn.Code != http.StatusCreated {
 		t.Fatalf("expected 201 when Grades 9-10 counselor creates case for Grade 9 student, got %d (%s)", wCaseIn.Code, wCaseIn.Body.String())
 	}
+	var createdCase model.CounselingCase
+	if err := json.Unmarshal(wCaseIn.Body.Bytes(), &createdCase); err != nil || createdCase.ID == 0 {
+		t.Fatalf("expected decoded created case with ID, got err=%v body=%s", err, wCaseIn.Body.String())
+	}
+
+	// Create a Grade 9 ConcernReport targeting Miguel (assigned to Grades 9-10 counselor)
+	g9ConcernBody, _ := json.Marshal(map[string]interface{}{
+		"subject_student_id":  miguel.ID,
+		"category":            "WELFARE",
+		"location":            "Hallway",
+		"observation_details": "Grade 9 welfare concern for direct-ID scope verification",
+	})
+	reqCreateG9Conc := httptest.NewRequest(http.MethodPost, "/api/concerns", bytes.NewReader(g9ConcernBody))
+	reqCreateG9Conc.Header.Set("Authorization", "Bearer "+adminTok)
+	reqCreateG9Conc.Header.Set("Content-Type", "application/json")
+	wCreateG9Conc := httptest.NewRecorder()
+	r.ServeHTTP(wCreateG9Conc, reqCreateG9Conc)
+	if wCreateG9Conc.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating Grade 9 concern, got %d (%s)", wCreateG9Conc.Code, wCreateG9Conc.Body.String())
+	}
+	var g9Concern model.ConcernReport
+	if err := json.Unmarshal(wCreateG9Conc.Body.Bytes(), &g9Concern); err != nil || g9Concern.ID == 0 {
+		t.Fatalf("expected decoded Grade 9 concern with ID, got err=%v body=%s", err, wCreateG9Conc.Body.String())
+	}
+
+	casePatchBody, _ := json.Marshal(map[string]interface{}{
+		"stage":              "ACTIVE_COUNSELING",
+		"confidential_notes": "Updated confidential notes",
+	})
+	encounterBody, _ := json.Marshal(map[string]interface{}{
+		"mode":             "IN_PERSON",
+		"notes":            "Follow-up encounter note",
+		"follow_up_needed": true,
+	})
+	concernPatchBody, _ := json.Marshal(map[string]interface{}{
+		"status":   "UNDER_REVIEW",
+		"gc_notes": "Triaged by guidance",
+	})
+
+	// 4. Grades 7-8 counselor receives 403 when mutating a Grade 9 case, encounter, or concern
+	reqUpdCaseOut := httptest.NewRequest(http.MethodPatch, "/api/counselor/cases/"+uintToStr(createdCase.ID), bytes.NewReader(casePatchBody))
+	reqUpdCaseOut.Header.Set("Authorization", "Bearer "+counselor78Tok)
+	reqUpdCaseOut.Header.Set("Content-Type", "application/json")
+	wUpdCaseOut := httptest.NewRecorder()
+	r.ServeHTTP(wUpdCaseOut, reqUpdCaseOut)
+	if wUpdCaseOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Grades 7-8 counselor updates Grade 9 case, got %d (%s)", wUpdCaseOut.Code, wUpdCaseOut.Body.String())
+	}
+
+	reqEncOut := httptest.NewRequest(http.MethodPost, "/api/counselor/cases/"+uintToStr(createdCase.ID)+"/encounters", bytes.NewReader(encounterBody))
+	reqEncOut.Header.Set("Authorization", "Bearer "+counselor78Tok)
+	reqEncOut.Header.Set("Content-Type", "application/json")
+	wEncOut := httptest.NewRecorder()
+	r.ServeHTTP(wEncOut, reqEncOut)
+	if wEncOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Grades 7-8 counselor creates encounter on Grade 9 case, got %d (%s)", wEncOut.Code, wEncOut.Body.String())
+	}
+
+	reqConcOut := httptest.NewRequest(http.MethodPatch, "/api/counselor/concerns/"+uintToStr(g9Concern.ID), bytes.NewReader(concernPatchBody))
+	reqConcOut.Header.Set("Authorization", "Bearer "+counselor78Tok)
+	reqConcOut.Header.Set("Content-Type", "application/json")
+	wConcOut := httptest.NewRecorder()
+	r.ServeHTTP(wConcOut, reqConcOut)
+	if wConcOut.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when Grades 7-8 counselor updates Grade 9 concern, got %d (%s)", wConcOut.Code, wConcOut.Body.String())
+	}
+
+	// 5. Grades 9-10 counselor AND ADMIN succeed (200/201) mutating the Grade 9 case, encounter, and concern
+	for _, actor := range []struct {
+		name string
+		tok  string
+	}{
+		{"COUNSELOR_9_10", counselor910Tok},
+		{"ADMIN", adminTok},
+	} {
+		reqUpdCaseIn := httptest.NewRequest(http.MethodPatch, "/api/counselor/cases/"+uintToStr(createdCase.ID), bytes.NewReader(casePatchBody))
+		reqUpdCaseIn.Header.Set("Authorization", "Bearer "+actor.tok)
+		reqUpdCaseIn.Header.Set("Content-Type", "application/json")
+		wUpdCaseIn := httptest.NewRecorder()
+		r.ServeHTTP(wUpdCaseIn, reqUpdCaseIn)
+		if wUpdCaseIn.Code != http.StatusOK {
+			t.Fatalf("expected 200 when %s updates Grade 9 case, got %d (%s)", actor.name, wUpdCaseIn.Code, wUpdCaseIn.Body.String())
+		}
+
+		reqEncIn := httptest.NewRequest(http.MethodPost, "/api/counselor/cases/"+uintToStr(createdCase.ID)+"/encounters", bytes.NewReader(encounterBody))
+		reqEncIn.Header.Set("Authorization", "Bearer "+actor.tok)
+		reqEncIn.Header.Set("Content-Type", "application/json")
+		wEncIn := httptest.NewRecorder()
+		r.ServeHTTP(wEncIn, reqEncIn)
+		if wEncIn.Code != http.StatusCreated {
+			t.Fatalf("expected 201 when %s creates encounter on Grade 9 case, got %d (%s)", actor.name, wEncIn.Code, wEncIn.Body.String())
+		}
+
+		reqConcIn := httptest.NewRequest(http.MethodPatch, "/api/counselor/concerns/"+uintToStr(g9Concern.ID), bytes.NewReader(concernPatchBody))
+		reqConcIn.Header.Set("Authorization", "Bearer "+actor.tok)
+		reqConcIn.Header.Set("Content-Type", "application/json")
+		wConcIn := httptest.NewRecorder()
+		r.ServeHTTP(wConcIn, reqConcIn)
+		if wConcIn.Code != http.StatusOK {
+			t.Fatalf("expected 200 when %s updates Grade 9 concern, got %d (%s)", actor.name, wConcIn.Code, wConcIn.Body.String())
+		}
+	}
 }

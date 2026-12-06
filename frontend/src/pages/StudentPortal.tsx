@@ -590,6 +590,7 @@ export function StudentPortal({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => void handlePreferenceChange(opt.id)}
                       className={`duo-btn min-h-[52px] px-4 py-2.5 text-base ${
                         selected ? 'duo-btn-gold' : 'duo-btn-outline'
