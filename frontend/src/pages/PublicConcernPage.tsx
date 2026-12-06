@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { ArrowLeft, CheckCircle2, Lock, Mail, MapPin, PhoneCall, Search, ShieldAlert } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Lock,
+  Mail,
+  MapPin,
+  PhoneCall,
+  Search,
+  ShieldAlert,
+} from 'lucide-react';
 import { api } from '../services/api';
 import { useSettings } from '../contexts/SettingsContext';
 import { CampusLogo } from '../components/CampusLogo';
@@ -26,7 +35,12 @@ export function PublicConcernPage({ onBackToLogin, onSuccess, onError }: PublicC
   const [issuedCode, setIssuedCode] = useState<string | null>(null);
 
   const [trackCode, setTrackCode] = useState('');
-  const [tracked, setTracked] = useState<{ tracking_code: string; status: string; category: string; created_at: string } | null>(null);
+  const [tracked, setTracked] = useState<{
+    tracking_code: string;
+    status: string;
+    category: string;
+    created_at: string;
+  } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,133 +84,164 @@ export function PublicConcernPage({ onBackToLogin, onSuccess, onError }: PublicC
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-5xl mx-auto space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <CampusLogo size={40} />
+    <div className="min-h-screen py-8 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-6xl mx-auto space-y-7 animate-fade-slide">
+        <header className="duo-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <CampusLogo size={56} animated className="shrink-0" />
             <div>
-              <h1 className="text-lg font-bold text-slate-900">
-                {settings.school_short_name || 'Institutional'} Safety Hotlines &amp; Concern Portal
+              <h1 className="text-2xl sm:text-[30px] font-extrabold text-[var(--ink)] leading-tight">
+                {settings.school_short_name ? `${settings.school_short_name} ` : ''}Safety Hotlines &amp; Concern Portal
               </h1>
-              <p className="text-xs text-slate-500">{settings.school_name}</p>
+              <p className="text-[17px] text-[var(--ink-muted)]">
+                {settings.school_name || 'School Student Safety & Counseling Desk'}
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onBackToLogin}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back to Portal Sign-In
+            <ArrowLeft className="w-5 h-5" />
+            <span>Back to Portal Sign-In</span>
           </button>
-        </div>
+        </header>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column: Intake Policy or Form */}
-          <div className="lg:col-span-2 space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Intake Policy or Form + Status Tracker */}
+          <div className="lg:col-span-7 space-y-6">
             {!publicEnabled ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-xs">
-                <div className="flex items-center gap-2.5 text-slate-900">
-                  <div className="p-2 rounded-xl bg-indigo-50 text-indigo-700">
-                    <Lock className="w-5 h-5" />
+              <div className="duo-card p-6 sm:p-8 space-y-5">
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-[var(--up-maroon-soft)] border-2 border-[var(--up-maroon-border)] text-[var(--up-maroon)] flex items-center justify-center shrink-0">
+                    <Lock className="w-6 h-6" />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold">Named Institutional Reporting Active</h2>
-                    <p className="text-xs text-slate-500">
-                      Authenticated Google Sign-In is required to submit peer or teacher concerns.
+                    <h2 className="text-2xl font-extrabold text-[var(--ink)]">
+                      Signed-In School Reporting Active
+                    </h2>
+                    <p className="text-[17px] text-[var(--ink-muted)] mt-1">
+                      Verified Google Sign-In is required to submit student or peer concerns online.
                     </p>
                   </div>
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  In accordance with campus child-protection protocols and RA 10173 accountability standards, unauthenticated
-                  anonymous web submissions are turned off. Students and staff report concerns transparently from inside their
-                  authenticated Campus Sentinel portal—with strict reporter confidentiality enforced by your Guidance Counselor.
-                  External parents or community members may also reach the Guidance Office directly using the campus details on the right.
+                <p className="text-[17px] text-[var(--ink)] leading-relaxed bg-[var(--canvas)] p-5 rounded-2xl border-2 border-[var(--border)]">
+                  To protect students and ensure accountable care, anonymous web submissions are currently turned off.
+                  Students, teachers, and staff submit concerns from inside their authenticated portal, with reporter
+                  confidentiality safeguarded by the Guidance Counselor. Parents and community members may also reach
+                  the Guidance Office directly using the campus contact details on this page.
                 </p>
                 <button
                   type="button"
                   onClick={onBackToLogin}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                  className="duo-btn duo-btn-green min-h-[52px] px-6 py-3 text-base font-extrabold"
                 >
-                  Sign In with Institutional Google Account
+                  Sign In with School Google Account
                 </button>
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-                <h2 className="text-base font-bold text-slate-900">Community / External Concern Intake</h2>
+              <div className="duo-card p-6 sm:p-8 space-y-5">
+                <h2 className="text-2xl font-extrabold text-[var(--ink)]">
+                  Community &amp; Family Concern Intake
+                </h2>
+
                 {issuedCode && (
-                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="rounded-2xl bg-[var(--up-green-soft)] border-2 border-[var(--up-green-border)] p-4 text-[17px] text-[var(--up-green)] flex items-start gap-3">
+                    <CheckCircle2 className="w-6 h-6 shrink-0 mt-0.5" />
                     <span>
-                      Concern submitted to the Guidance triage queue. Reference code: <strong className="font-mono">{issuedCode}</strong>
+                      Concern submitted to the Guidance triage queue. Reference code:{' '}
+                      <strong className="font-mono font-extrabold">{issuedCode}</strong>
                     </span>
                   </div>
                 )}
-                <form onSubmit={handleSubmit} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Student Concerned *</label>
+                      <label htmlFor="pub-student" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Student Concerned *
+                      </label>
                       <input
+                        id="pub-student"
                         type="text"
                         required
                         value={subjectName}
                         onChange={(e) => setSubjectName(e.target.value)}
                         placeholder="Full name of student"
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Grade Level (7–12)</label>
+                      <label htmlFor="pub-grade" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Grade Level (7–12)
+                      </label>
                       <select
+                        id="pub-grade"
                         value={gradeLevel}
                         onChange={(e) => setGradeLevel(e.target.value)}
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       >
                         <option value="">Unspecified / Triage</option>
                         {[7, 8, 9, 10, 11, 12].map((g) => (
-                          <option key={g} value={g}>Grade {g}</option>
+                          <option key={g} value={g}>
+                            Grade {g}
+                          </option>
                         ))}
                       </select>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Your Name</label>
+                      <label htmlFor="pub-reporter" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Your Name
+                      </label>
                       <input
+                        id="pub-reporter"
                         type="text"
                         value={reporterName}
                         onChange={(e) => setReporterName(e.target.value)}
                         placeholder="Optional / Guardian name"
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Relationship</label>
+                      <label htmlFor="pub-relation" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Relationship
+                      </label>
                       <input
+                        id="pub-relation"
                         type="text"
                         value={reporterRelation}
                         onChange={(e) => setReporterRelation(e.target.value)}
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Email/Phone</label>
+                      <label htmlFor="pub-contact" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Contact Email / Phone
+                      </label>
                       <input
+                        id="pub-contact"
                         type="text"
                         value={reporterContact}
                         onChange={(e) => setReporterContact(e.target.value)}
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
+                      <label htmlFor="pub-category" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Category *
+                      </label>
                       <select
+                        id="pub-category"
                         value={category}
                         onChange={(e) => setCategory(e.target.value)}
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       >
                         <option value="BULLYING">Bullying / Harassment</option>
                         <option value="WELFARE">Emotional / Welfare Check</option>
@@ -206,31 +251,39 @@ export function PublicConcernPage({ onBackToLogin, onSuccess, onError }: PublicC
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Location</label>
+                      <label htmlFor="pub-location" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                        Location
+                      </label>
                       <input
+                        id="pub-location"
                         type="text"
                         value={location}
                         onChange={(e) => setLocation(e.target.value)}
-                        placeholder="e.g., Campus Gate, Building Hall"
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                        placeholder="e.g., Campus Gate, Hallway"
+                        className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
                     </div>
                   </div>
+
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Details *</label>
+                    <label htmlFor="pub-details" className="block text-base font-bold text-[var(--ink)] mb-1.5">
+                      Details *
+                    </label>
                     <textarea
+                      id="pub-details"
                       required
                       rows={4}
                       value={details}
                       onChange={(e) => setDetails(e.target.value)}
                       placeholder="Describe observed facts clearly..."
-                      className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                      className="w-full min-h-[120px] text-base px-4 py-3 rounded-xl border-2 bg-white"
                     />
                   </div>
+
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                    className="duo-btn duo-btn-maroon min-h-[52px] px-6 py-3 text-base font-extrabold"
                   >
                     {submitting ? 'Submitting...' : 'Submit External Concern'}
                   </button>
@@ -239,34 +292,35 @@ export function PublicConcernPage({ onBackToLogin, onSuccess, onError }: PublicC
             )}
 
             {/* Sanitized Tracking Code Lookup */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Search className="w-4 h-4 text-slate-500" />
-                Track Submitted Concern Status
-              </h3>
-              <form onSubmit={handleTrack} className="flex gap-2">
+            <div className="duo-card p-6 sm:p-8 space-y-4">
+              <h2 className="text-2xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <Search className="w-6 h-6 text-[var(--up-maroon)] shrink-0" />
+                <span>Track Submitted Concern Status</span>
+              </h2>
+              <form onSubmit={handleTrack} className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
+                  aria-label="Concern Tracking Code"
                   value={trackCode}
                   onChange={(e) => setTrackCode(e.target.value.toUpperCase())}
-                  placeholder="Enter Tracking Code (e.g., CON-2026-A1B2)"
-                  className="flex-1 text-sm px-3 py-2 rounded-lg border border-slate-200 font-mono"
+                  placeholder="Enter tracking code (e.g., CON-XXXX)"
+                  className="flex-1 min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white font-mono"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                  className="duo-btn duo-btn-maroon min-h-[48px] px-6 py-2.5 text-base font-extrabold shrink-0"
                 >
                   Check Status
                 </button>
               </form>
               {tracked && (
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs flex items-center justify-between">
+                <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-4 text-[17px] flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <span className="font-mono font-bold text-slate-900">{tracked.tracking_code}</span>
-                    <span className="mx-2 text-slate-300">|</span>
-                    <span className="text-slate-600">{tracked.category}</span>
+                    <span className="font-mono font-extrabold text-[var(--ink)]">{tracked.tracking_code}</span>
+                    <span className="mx-2.5 text-[var(--border-lip)]">|</span>
+                    <span className="text-[var(--ink-muted)] font-medium">{tracked.category}</span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200">
+                  <span className="px-3.5 py-1 rounded-full bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] text-sm font-extrabold border-2 border-[var(--up-gold)]">
                     {tracked.status}
                   </span>
                 </div>
@@ -274,68 +328,80 @@ export function PublicConcernPage({ onBackToLogin, onSuccess, onError }: PublicC
             </div>
           </div>
 
-          {/* Right Column: Single Consolidated Dynamic Hotline Panel */}
-          <div className="space-y-4">
-            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                Immediate Safety &amp; Crisis Hotlines
+          {/* Right Column: Consolidated Dynamic Hotline Panel */}
+          <aside className="lg:col-span-5 space-y-6">
+            <div className="duo-card border-[var(--up-maroon-border)] bg-[var(--up-maroon-soft)] p-6 sm:p-7 space-y-4">
+              <div className="flex items-center gap-2.5 text-[var(--up-maroon)]">
+                <ShieldAlert className="w-6 h-6 shrink-0" />
+                <h2 className="text-2xl font-extrabold">Immediate Safety &amp; Crisis Hotlines</h2>
               </div>
-              <p className="text-xs text-rose-900/90 leading-relaxed">
-                If there is an active threat, medical crisis, or immediate safety danger on campus, contact emergency services directly:
+              <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                If there is an active threat, medical crisis, or immediate safety danger on campus, contact emergency
+                responders directly:
               </p>
-              <div className="space-y-2.5 pt-1">
-                <div className="rounded-xl bg-white border border-rose-200 p-3 flex items-center justify-between">
+
+              <div className="space-y-3 pt-1">
+                <div className="rounded-2xl bg-white border-2 border-[var(--up-maroon-border)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-900">National Emergency</div>
-                    <div className="text-[11px] text-slate-500">Police, Fire, Medical</div>
+                    <div className="text-base font-extrabold text-[var(--ink)]">National Emergency</div>
+                    <div className="text-sm font-semibold text-[var(--ink-muted)]">Police · Fire · Medical</div>
                   </div>
-                  <span className="font-mono font-bold text-sm text-rose-700 tabular-nums">
-                    {settings.emergency_national || '911'}
+                  <span className="font-mono font-extrabold text-xl text-[var(--up-maroon)] tabular-nums">
+                    {settings.emergency_national || 'Local Emergency Services'}
                   </span>
                 </div>
 
-                <div className="rounded-xl bg-white border border-rose-200 p-3 flex items-center justify-between">
+                <div className="rounded-2xl bg-white border-2 border-[var(--up-gold)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-900">Campus Security</div>
-                    <div className="text-[11px] text-slate-500">On-Site Security Post</div>
+                    <div className="text-base font-extrabold text-[var(--ink)]">Campus Security</div>
+                    <div className="text-sm font-semibold text-[var(--ink-muted)]">On-Site Security Post</div>
                   </div>
-                  <span className="font-mono font-bold text-xs text-slate-800 tabular-nums">
-                    {settings.emergency_campus_security}
+                  <span className="font-mono font-extrabold text-lg text-[var(--ink)] tabular-nums break-words">
+                    {settings.emergency_campus_security || 'Campus Security Desk'}
                   </span>
                 </div>
 
-                <div className="rounded-xl bg-white border border-rose-200 p-3 flex items-center justify-between">
+                <div className="rounded-2xl bg-white border-2 border-[var(--up-green-border)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-900">Crisis Mental Health</div>
-                    <div className="text-[11px] text-slate-500">24/7 NCMH Crisis Hotline</div>
+                    <div className="text-base font-extrabold text-[var(--ink)]">Crisis Mental Health</div>
+                    <div className="text-sm font-semibold text-[var(--ink-muted)]">24/7 Crisis Support</div>
                   </div>
-                  <span className="font-mono font-bold text-xs text-indigo-700 tabular-nums">
-                    {settings.emergency_crisis_hotline}
+                  <span className="font-mono font-extrabold text-lg text-[var(--up-green)] tabular-nums break-words">
+                    {settings.emergency_crisis_hotline || '24/7 Crisis Hotline'}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2.5">
-              <div className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                <PhoneCall className="w-3.5 h-3.5 text-indigo-600" />
-                Guidance &amp; Counseling Office
-              </div>
+            <div className="duo-card p-6 sm:p-7 space-y-3">
+              <h3 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2">
+                <PhoneCall className="w-5 h-5 text-[var(--up-green)] shrink-0" />
+                <span>Guidance &amp; Counseling Office</span>
+              </h3>
               {settings.guidance_office_location && (
-                <p className="text-xs text-slate-600 flex items-center gap-2">
-                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <p className="text-[17px] text-[var(--ink)] flex items-start gap-2.5">
+                  <MapPin className="w-5 h-5 text-[var(--up-maroon)] shrink-0 mt-1" />
                   <span>{settings.guidance_office_location}</span>
                 </p>
               )}
               {settings.guidance_office_email && (
-                <p className="text-xs text-slate-600 flex items-center gap-2">
-                  <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <span>{settings.guidance_office_email}</span>
+                <p className="text-[17px] text-[var(--ink)] flex items-center gap-2.5">
+                  <Mail className="w-5 h-5 text-[var(--up-green)] shrink-0" />
+                  <a
+                    href={`mailto:${settings.guidance_office_email}`}
+                    className="font-bold text-[var(--up-maroon)] underline underline-offset-4 hover:text-[var(--up-maroon-hover)]"
+                  >
+                    {settings.guidance_office_email}
+                  </a>
+                </p>
+              )}
+              {!settings.guidance_office_location && !settings.guidance_office_email && (
+                <p className="text-[17px] text-[var(--ink-muted)]">
+                  Contact the school administration office for Guidance Counseling hours.
                 </p>
               )}
             </div>
-          </div>
+          </aside>
         </div>
       </div>
     </div>

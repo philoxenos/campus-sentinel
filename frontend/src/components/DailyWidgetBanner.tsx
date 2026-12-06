@@ -53,100 +53,122 @@ export function DailyWidgetBanner({ open, onClose }: DailyWidgetBannerProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4">
-      <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="px-6 py-4 bg-gradient-to-r from-indigo-900 to-slate-900 text-white flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Sparkles className="w-5 h-5 text-amber-300" />
-            <div>
-              <h2 className="text-sm font-bold">Daily Reflection &amp; Word of the Day</h2>
-              <p className="text-[11px] text-indigo-200">
-                Optional institutional pause{payload?.date ? ` · ${payload.date}` : ''}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-xs p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="daily-reflection-title"
+        className="duo-card w-full max-w-3xl max-h-[92vh] overflow-y-auto animate-duo-pop"
+      >
+        <div className="px-6 py-5 bg-[var(--up-green)] text-white border-b-4 border-[var(--up-green-lip)] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+              <Sparkles className="w-7 h-7 text-[var(--up-gold)]" />
+            </div>
+            <div className="min-w-0">
+              <h2 id="daily-reflection-title" className="text-2xl font-extrabold leading-tight">
+                Daily Reflection &amp; Word of the Day
+              </h2>
+              <p className="text-base text-emerald-100">
+                Optional daily pause{payload?.date ? ` · ${payload.date}` : ''}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => void choose('SKIP', 0)}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+            aria-label="Skip and close daily reflection"
+            className="min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center text-emerald-100 hover:text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-6 h-6" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5">
+        <div className="p-6 sm:p-7 space-y-6">
           {loading ? (
-            <div className="text-center py-8 text-xs text-slate-500">Loading today&apos;s reflection library...</div>
+            <div className="text-center py-10 text-[17px] font-medium text-[var(--ink-muted)]">
+              Loading today&apos;s reflection library...
+            </div>
           ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {payload?.verse && (
-                  <div
+                  <button
+                    type="button"
                     onClick={() => void choose('VERSE', payload.verse?.id)}
-                    className={`rounded-xl border p-4 cursor-pointer transition-all ${
+                    className={`min-h-[48px] text-left rounded-2xl border-2 border-b-4 p-5 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
                       selectedMode === 'VERSE'
-                        ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20'
-                        : 'border-slate-200 hover:border-indigo-300 bg-slate-50/60'
+                        ? 'border-[var(--up-maroon)] bg-[var(--up-maroon-soft)]'
+                        : 'border-[var(--border)] bg-[var(--canvas)] hover:border-[var(--up-maroon-border)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-800">
-                        <BookOpen className="w-3.5 h-3.5" />
-                        Verse of the Day
-                      </span>
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-600">
-                        {payload.verse.emotion_category}
-                      </span>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-2 text-base font-extrabold text-[var(--up-maroon)]">
+                          <BookOpen className="w-5 h-5 shrink-0" />
+                          <span>Verse of the Day</span>
+                        </span>
+                        <span className="px-3 py-0.5 rounded-full bg-white border border-[var(--up-maroon-border)] text-[13px] font-extrabold uppercase tracking-wide text-[var(--up-maroon)]">
+                          {payload.verse.emotion_category}
+                        </span>
+                      </div>
+                      <p className="text-[18px] text-[var(--ink)] italic leading-relaxed">
+                        &ldquo;{payload.verse.verse_text}&rdquo;
+                      </p>
                     </div>
-                    <p className="text-sm text-slate-800 italic leading-relaxed">
-                      &ldquo;{payload.verse.verse_text}&rdquo;
+                    <p className="text-base font-extrabold text-[var(--up-maroon)]">
+                      — {payload.verse.reference}
                     </p>
-                    <p className="mt-2.5 text-xs font-semibold text-indigo-700">— {payload.verse.reference}</p>
-                  </div>
+                  </button>
                 )}
 
                 {payload?.quote && (
-                  <div
+                  <button
+                    type="button"
                     onClick={() => void choose('WORD', payload.quote?.id)}
-                    className={`rounded-xl border p-4 cursor-pointer transition-all ${
+                    className={`min-h-[48px] text-left rounded-2xl border-2 border-b-4 p-5 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
                       selectedMode === 'WORD'
-                        ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20'
-                        : 'border-slate-200 hover:border-emerald-300 bg-slate-50/60'
+                        ? 'border-[var(--up-green)] bg-[var(--up-green-soft)]'
+                        : 'border-[var(--border)] bg-[var(--canvas)] hover:border-[var(--up-green-border)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800">
-                        <Quote className="w-3.5 h-3.5" />
-                        Word of the Day
-                      </span>
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600">
-                        {payload.quote.emotion_category}
-                      </span>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-2 text-base font-extrabold text-[var(--up-green)]">
+                          <Quote className="w-5 h-5 shrink-0" />
+                          <span>Word of the Day</span>
+                        </span>
+                        <span className="px-3 py-0.5 rounded-full bg-white border border-[var(--up-green-border)] text-[13px] font-extrabold uppercase tracking-wide text-[var(--up-green)]">
+                          {payload.quote.emotion_category}
+                        </span>
+                      </div>
+                      <p className="text-[18px] text-[var(--ink)] italic leading-relaxed">
+                        &ldquo;{payload.quote.quote_text}&rdquo;
+                      </p>
                     </div>
-                    <p className="text-sm text-slate-800 italic leading-relaxed">
-                      &ldquo;{payload.quote.quote_text}&rdquo;
+                    <p className="text-base font-extrabold text-[var(--up-green)]">
+                      — {payload.quote.attribution}
                     </p>
-                    <p className="mt-2.5 text-xs font-semibold text-emerald-700">— {payload.quote.attribution}</p>
-                  </div>
+                  </button>
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <p className="text-[11px] text-slate-500">
-                  Public-domain WEB Scripture &amp; curated institutional reflections · Opt-out anytime.
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t-2 border-[var(--border)]">
+                <p className="text-base text-[var(--ink-muted)]">
+                  Public-domain WEB Scripture &amp; curated reflections · Opt out anytime.
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => void choose('SKIP', 0)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base"
                   >
                     Dismiss / Skip Today
                   </button>
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                    className="duo-btn duo-btn-green min-h-[48px] px-6 py-2.5 text-base font-extrabold"
                   >
                     Continue to Portal
                   </button>

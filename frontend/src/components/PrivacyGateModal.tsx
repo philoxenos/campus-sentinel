@@ -40,53 +40,63 @@ export function PrivacyGateModal({
   };
 
   return (
-    <div className="min-h-[82vh] flex items-center justify-center p-4 animate-fade-slide">
-      <div className="w-full max-w-xl rounded-2xl bg-white/95 backdrop-blur-sm border border-indigo-100 shadow-2xl overflow-hidden">
-        <div className="px-6 py-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-indigo-900 text-white flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-white/10">
-            {status === 'GIVEN' ? <ShieldCheck className="w-6 h-6 text-emerald-300" /> : <Lock className="w-6 h-6 text-amber-300" />}
+    <div className="min-h-[82vh] flex items-center justify-center p-4 sm:p-6 animate-fade-slide">
+      <div className="duo-card w-full max-w-2xl overflow-hidden">
+        <div className="px-6 py-5 bg-[var(--up-maroon)] text-white border-b-4 border-[var(--up-maroon-lip)] flex items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+            {status === 'GIVEN' ? (
+              <ShieldCheck className="w-7 h-7 text-[var(--up-gold)]" />
+            ) : (
+              <Lock className="w-7 h-7 text-[var(--up-gold)]" />
+            )}
           </div>
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">Data Privacy Notice &amp; RA 10173 Gate</h1>
-            <p className="text-xs text-slate-300">{schoolName}</p>
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-[26px] font-extrabold leading-tight">
+              Student Privacy &amp; Family Consent
+            </h1>
+            <p className="text-base text-rose-100 truncate">{schoolName}</p>
           </div>
         </div>
 
-        <div className="p-6 space-y-4 text-sm text-slate-700 leading-relaxed">
+        <div className="p-6 sm:p-7 space-y-5 text-[17px] text-[var(--ink)] leading-relaxed">
           {status !== 'GIVEN' ? (
             <>
-              <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-amber-950 text-xs space-y-1.5">
-                <p className="font-bold">Parental / Guardian Consent Required ({status})</p>
-                <p>
-                  Under the Data Privacy Act of 2012 (Republic Act No. 10173), Campus Sentinel wellness,
-                  Kudos Wall, Vent Space, and peer support features require signed parent or legal guardian
-                  consent verified by the school registrar or Guidance Office.
+              <div className="rounded-2xl bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] p-5 space-y-2">
+                <p className="text-lg font-extrabold text-[var(--up-gold-ink)]">
+                  Parent or Guardian Consent Required ({status})
+                </p>
+                <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                  To protect student privacy and uphold national data privacy standards, Campus Sentinel wellness,
+                  Kudos Wall, Vent Space, and peer support features require signed parent or legal guardian consent
+                  verified by the school registrar or Guidance Office.
                 </p>
               </div>
-              <p className="text-xs text-slate-500">
-                Please have your parent or guardian submit the signed institutional consent form. Once recorded by
-                the System Administrator, your student workspace unlocks automatically.
+              <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+                Please ask your parent or guardian to submit the signed school consent form. Once recorded by your
+                school administrator, your student workspace unlocks automatically.
               </p>
             </>
           ) : (
             <>
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-emerald-900 text-xs">
-                <strong>Parental Consent Verified</strong> ({consent?.given_by || 'Parent/Guardian'} · {consent?.notice_version || 'v1.0-RA10173'})
+              <div className="rounded-2xl bg-[var(--up-green-soft)] border-2 border-[var(--up-green-border)] p-4 text-[17px] text-[var(--up-green)] font-bold">
+                Parent / Guardian Consent Verified ({consent?.given_by || 'Parent/Guardian'})
               </div>
-              <div className="space-y-2 text-xs text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <p className="font-semibold text-slate-900">Your Rights &amp; How Campus Sentinel Protects You:</p>
-                <ul className="list-disc pl-4 space-y-1">
+              <div className="space-y-3 bg-[var(--canvas)] p-5 rounded-2xl border-2 border-[var(--border)]">
+                <p className="text-lg font-extrabold text-[var(--ink)]">
+                  Your Rights &amp; How Campus Sentinel Protects You:
+                </p>
+                <ul className="list-disc pl-6 space-y-2.5 text-[17px] text-[var(--ink)] leading-relaxed">
                   <li>
-                    <strong>Wellness is Not Punitive:</strong> Your mood logs and Vent Space reflections are read only by your
-                    assigned Grade-Level Guidance Counselor to offer support—never used as disciplinary evidence.
+                    <strong>Wellness is Not Punitive:</strong> Your mood logs and Vent Space reflections are read only by
+                    your assigned Grade-Level Guidance Counselor to offer support—never used as disciplinary evidence.
                   </li>
                   <li>
-                    <strong>Safety Routing:</strong> If a Kudos post contains distressing or harmful words, it is quietly routed
-                    to your Guidance Counselor privately instead of posting publicly.
+                    <strong>Safety Routing:</strong> If a Kudos post contains distressing or harmful words, it is quietly
+                    routed to your Guidance Counselor privately instead of posting publicly.
                   </li>
                   <li>
-                    <strong>Named Concerns:</strong> Concern reports identify your account to your Guidance Counselor, but your
-                    identity is never shared with teachers unless you explicitly consent.
+                    <strong>Named Concerns:</strong> Concern reports identify your account to your Guidance Counselor,
+                    but your identity is never shared with teachers unless you explicitly consent.
                   </li>
                 </ul>
               </div>
@@ -94,21 +104,21 @@ export function PrivacyGateModal({
                 type="button"
                 disabled={submitting}
                 onClick={handleRecordAssent}
-                className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                className="duo-btn duo-btn-green w-full min-h-[54px] px-6 py-3 text-lg font-extrabold"
               >
                 {submitting ? 'Recording Student Assent...' : 'I Understand & Give My Student Assent'}
               </button>
             </>
           )}
 
-          <div className="pt-2 border-t border-slate-100 flex justify-end">
+          <div className="pt-3 border-t-2 border-[var(--border)] flex justify-end">
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              Sign Out
+              <LogOut className="w-5 h-5" />
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
@@ -124,21 +134,26 @@ interface FeatureDisclosureBannerProps {
   onAccept: () => void;
 }
 
-export function FeatureDisclosureBanner({ title, body, accepted, onAccept }: FeatureDisclosureBannerProps) {
+export function FeatureDisclosureBanner({
+  title,
+  body,
+  accepted,
+  onAccept,
+}: FeatureDisclosureBannerProps) {
   if (accepted) return null;
   return (
-    <div className="rounded-xl bg-sky-50 border border-sky-200 p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="duo-card bg-[var(--up-gold-soft)] border-[var(--up-gold)] p-5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div className="space-y-1">
-        <div className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-sky-600" />
-          {title}
+        <div className="text-lg font-extrabold text-[var(--ink)] flex items-center gap-2">
+          <ShieldCheck className="w-6 h-6 text-[var(--up-green)] shrink-0" />
+          <span>{title}</span>
         </div>
-        <p className="text-xs text-sky-800 leading-relaxed">{body}</p>
+        <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">{body}</p>
       </div>
       <button
         type="button"
         onClick={onAccept}
-        className="shrink-0 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold cursor-pointer"
+        className="duo-btn duo-btn-maroon shrink-0 min-h-[48px] px-5 py-2.5 text-base font-extrabold"
       >
         Acknowledge Notice
       </button>
