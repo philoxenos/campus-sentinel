@@ -434,7 +434,7 @@ export function SidebarShell({
                       onDemoSwitch(e.target.value);
                     }
                   }}
-                  className="bg-transparent text-sm font-extrabold text-[var(--up-gold-ink)] focus:outline-none cursor-pointer pr-1"
+                  className="min-h-[48px] bg-transparent text-base font-extrabold text-[var(--up-gold-ink)] focus:outline-none cursor-pointer pr-1"
                 >
                   <option value="">Switch Persona...</option>
                   {DEMO_PERSONAS.filter((p) => p.email !== user.email).map((p) => (
@@ -574,7 +574,7 @@ export function SidebarShell({
                             onDemoSwitch(e.target.value);
                           }
                         }}
-                        className="w-full min-h-[44px] px-3 rounded-xl border-2 border-[var(--up-gold)] bg-[var(--up-gold-soft)] text-sm font-bold text-[var(--up-gold-ink)] cursor-pointer"
+                        className="w-full min-h-[48px] px-3 rounded-xl border-2 border-[var(--up-gold)] bg-[var(--up-gold-soft)] text-base font-bold text-[var(--up-gold-ink)] cursor-pointer"
                       >
                         <option value="">Switch Persona...</option>
                         {DEMO_PERSONAS.filter((p) => p.email !== user.email).map(
