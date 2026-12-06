@@ -356,8 +356,9 @@ func CanActorResetUserDefaults(actor User, target User, superAdminEmail string) 
 
 	actorEffective, _ := ResolveUserPermissions(actor)
 	targetDefaults := DefaultPermissionsForUser(target)
+	targetEffective, _ := ResolveUserPermissions(target)
 	for key, isDefault := range targetDefaults {
-		if isDefault && !actorEffective[key] {
+		if (isDefault || targetEffective[key] != isDefault) && !actorEffective[key] {
 			return false
 		}
 	}

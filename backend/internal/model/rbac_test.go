@@ -193,3 +193,44 @@ func TestHydrateUsersRBACAndAdminImmunity(t *testing.T) {
 		t.Fatalf("expected super_admin to be allowed to reset teacher defaults")
 	}
 }
+
+func TestCanActorResetUserDefaultsBlocksUnheldOverrides(t *testing.T) {
+	superEmail := "gersanibalerwin@gmail.com"
+	principalWithTeacherDefaults := model.User{
+		ID:    4,
+		Email: "principal@sentinel.edu",
+		Role:  model.RolePrincipal,
+		PermissionsJSON: `{
+			"rbac_manage": true,
+			"teacher_monitoring": true,
+			"teacher_concerns": true,
+			"incident_file": true,
+			"wellness_kudos": true
+		}`,
+	}
+	teacherWithUnheldOverride := model.User{
+		ID:              5,
+		Email:           "teacher1@sentinel.edu",
+		Role:            model.RoleTeacher,
+		PermissionsJSON: `{"admin_settings":true}`,
+	}
+	teacherWithHeldOverride := model.User{
+		ID:              6,
+		Email:           "teacher2@sentinel.edu",
+		Role:            model.RoleTeacher,
+		PermissionsJSON: `{"reports_analytics":true}`,
+	}
+
+	if model.CanActorResetUserDefaults(principalWithTeacherDefaults, teacherWithUnheldOverride, superEmail) {
+		t.Fatalf("expected CanActorResetUserDefaults to be false when target has unheld override admin_settings")
+	}
+	if _, _, code := model.ValidatePermissionPatch(principalWithTeacherDefaults, teacherWithUnheldOverride, nil, true, superEmail); code != http.StatusForbidden {
+		t.Fatalf("expected 403 resetting target with unheld active override, got %d", code)
+	}
+	if !model.CanActorResetUserDefaults(principalWithTeacherDefaults, teacherWithHeldOverride, superEmail) {
+		t.Fatalf("expected CanActorResetUserDefaults to be true when actor holds all target defaults and active overrides")
+	}
+	if raw, err, code := model.ValidatePermissionPatch(principalWithTeacherDefaults, teacherWithHeldOverride, nil, true, superEmail); err != nil || code != http.StatusOK || raw != "" {
+		t.Fatalf("expected 200 resetting target when actor holds all defaults and overrides, got code=%d err=%v raw=%q", code, err, raw)
+	}
+}
