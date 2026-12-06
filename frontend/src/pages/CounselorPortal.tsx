@@ -22,6 +22,7 @@ import type {
   CounselorStudentSummary,
   DirectoryStudent,
   FormalIncident,
+  ModuleKey,
   RiskEvaluation,
   ServiceAlert,
   User,
@@ -33,6 +34,7 @@ import { StudentDirectoryPicker } from '../components/StudentDirectoryPicker';
 
 interface CounselorPortalProps {
   user: User;
+  activeModule?: ModuleKey;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }

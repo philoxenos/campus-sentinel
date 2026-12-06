@@ -16,6 +16,7 @@ import type {
   DailyMood,
   DirectoryStudent,
   KudosWallPost,
+  ModuleKey,
   User,
   VentEntry,
   VentThread,
@@ -27,6 +28,7 @@ import { StudentDirectoryPicker } from '../components/StudentDirectoryPicker';
 
 interface StudentPortalProps {
   user: User;
+  activeModule?: ModuleKey;
   onUserUpdate: (u: User) => void;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;

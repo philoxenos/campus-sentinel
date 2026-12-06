@@ -18,6 +18,7 @@ import type {
   ConcernReport,
   DirectoryStudent,
   FormalIncident,
+  ModuleKey,
   TeacherMoodFlag,
   User,
 } from '../types';
@@ -26,6 +27,7 @@ import { StudentDirectoryPicker } from '../components/StudentDirectoryPicker';
 
 interface TeacherPortalProps {
   user: User;
+  activeModule?: ModuleKey;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }

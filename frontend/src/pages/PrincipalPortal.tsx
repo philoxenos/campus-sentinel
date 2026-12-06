@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Gavel, Lock, ShieldCheck } from 'lucide-react';
-import type { FormalIncident } from '../types';
+import type { FormalIncident, ModuleKey } from '../types';
 import { api } from '../services/api';
 import { ReportsPanel } from '../components/ReportsPanel';
 
 interface PrincipalPortalProps {
+  activeModule?: ModuleKey;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }

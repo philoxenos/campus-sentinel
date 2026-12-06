@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { ConsentRecord, User } from './types';
+import type { ConsentRecord, ModuleKey, User } from './types';
 import { api, getAuthToken, removeAuthToken, setAuthToken } from './services/api';
 import { SettingsProvider, useSettings } from './contexts/SettingsContext';
+import { getDefaultModuleForUser, hasModuleAccess } from './config/modules';
 import { ToastContainer, type ToastMessage } from './components/Toast';
-import { Navbar } from './components/Navbar';
+import { SidebarShell } from './components/SidebarShell';
 import { ProfileModal } from './components/ProfileModal';
 import { PrivacyGateModal } from './components/PrivacyGateModal';
 import { DailyWidgetBanner } from './components/DailyWidgetBanner';
 import { SafetyHotlinesModal } from './components/SafetyHotlinesModal';
+import { ReportsPanel } from './components/ReportsPanel';
+import { PermissionMatrixPanel } from './components/PermissionMatrixPanel';
 import { LoginPage } from './pages/LoginPage';
 import { PublicConcernPage } from './pages/PublicConcernPage';
 import { StudentPortal } from './pages/StudentPortal';
@@ -15,6 +18,8 @@ import { TeacherPortal } from './pages/TeacherPortal';
 import { CounselorPortal } from './pages/CounselorPortal';
 import { PrincipalPortal } from './pages/PrincipalPortal';
 import { AdminPortal } from './pages/AdminPortal';
+
+const COMFORT_XL_STORAGE_KEY = 'campus_sentinel_comfort_xl';
 
 class PortalErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -26,20 +31,27 @@ class PortalErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error) {
-    return { hasError: true, message: error.message || 'An unexpected interface error occurred.' };
+    return {
+      hasError: true,
+      message: error.message || 'An unexpected interface error occurred.',
+    };
   }
 
   render() {
     if (this.state.hasError) {
       return (
         <div className="min-h-[60vh] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white rounded-2xl border border-rose-200 p-6 shadow-xl space-y-3 text-center">
-            <h2 className="text-base font-bold text-rose-800">Something went wrong rendering this view</h2>
-            <p className="text-xs text-slate-600">{this.state.message}</p>
+          <div className="duo-card max-w-lg w-full p-7 space-y-4 text-center">
+            <h2 className="text-xl font-extrabold text-[var(--up-maroon)]">
+              Something went wrong rendering this view
+            </h2>
+            <p className="text-base text-[var(--ink-muted)] leading-relaxed">
+              {this.state.message}
+            </p>
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}
-              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+              className="duo-btn duo-btn-maroon min-h-[48px] px-5 py-2.5 text-base"
             >
               Recover View
             </button>
@@ -55,12 +67,35 @@ function SentinelShell() {
   const { settings } = useSettings();
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(() => Boolean(getAuthToken()));
-  const [publicRoute, setPublicRoute] = useState(() => window.location.hash === '#/public');
+  const [publicRoute, setPublicRoute] = useState(
+    () => window.location.hash === '#/public'
+  );
+  const [selectedModule, setSelectedModule] = useState<{
+    userId: number;
+    role: User['role'];
+    key: ModuleKey;
+  } | null>(null);
+  const [comfortXL, setComfortXL] = useState(() => {
+    try {
+      return localStorage.getItem(COMFORT_XL_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [dailyWidgetOpen, setDailyWidgetOpen] = useState(false);
   const [hotlinesOpen, setHotlinesOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const timersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('comfort-xl', comfortXL);
+    try {
+      localStorage.setItem(COMFORT_XL_STORAGE_KEY, String(comfortXL));
+    } catch {
+      // Ignore storage access errors in restricted browsers
+    }
+  }, [comfortXL]);
 
   const dismissToast = useCallback((id: string) => {
     const timer = timersRef.current[id];
@@ -99,7 +134,8 @@ function SentinelShell() {
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => setPublicRoute(window.location.hash === '#/public');
+    const onHashChange = () =>
+      setPublicRoute(window.location.hash === '#/public');
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
@@ -122,9 +158,24 @@ function SentinelShell() {
     };
   }, []);
 
+  const activeModule: ModuleKey = user
+    ? selectedModule &&
+      selectedModule.userId === user.id &&
+      selectedModule.role === user.role &&
+      hasModuleAccess(user, selectedModule.key)
+      ? selectedModule.key
+      : getDefaultModuleForUser(user)
+    : 'wellness_kudos';
+
+  const handleSelectModule = (key: ModuleKey) => {
+    if (!user || !hasModuleAccess(user, key)) return;
+    setSelectedModule({ userId: user.id, role: user.role, key });
+  };
+
   const handleLogout = () => {
     removeAuthToken();
     setUser(null);
+    setSelectedModule(null);
     setProfileModalOpen(false);
     setDailyWidgetOpen(false);
     setHotlinesOpen(false);
@@ -134,10 +185,17 @@ function SentinelShell() {
     try {
       const res = await api.auth.demoSwitch(email);
       setAuthToken(res.token);
+      setSelectedModule(null);
       setUser(res.user);
-      addToast('success', `Switched sandbox session to ${res.user.first_name} ${res.user.last_name} (${res.user.role}).`);
+      addToast(
+        'success',
+        `Switched sandbox session to ${res.user.first_name} ${res.user.last_name} (${res.user.role}).`
+      );
     } catch (err) {
-      addToast('error', err instanceof Error ? err.message : 'Unable to switch persona.');
+      addToast(
+        'error',
+        err instanceof Error ? err.message : 'Unable to switch persona.'
+      );
     }
   };
 
@@ -147,16 +205,141 @@ function SentinelShell() {
     addToast('success', 'Student assent recorded. Welcome to your Wellness Hub!');
   };
 
+  const renderWorkspaceModule = (
+    currentUser: User,
+    currentModule: ModuleKey
+  ): React.ReactNode => {
+    if (
+      currentUser.role === 'STUDENT' &&
+      (currentUser.consent_record?.status !== 'GIVEN' ||
+        !currentUser.consent_record?.student_assent)
+    ) {
+      return (
+        <PrivacyGateModal
+          consent={currentUser.consent_record || null}
+          schoolName={settings.school_name || 'Campus Sentinel'}
+          onAssentGranted={handleAssentGranted}
+          onLogout={handleLogout}
+          onError={handleError}
+        />
+      );
+    }
+
+    if (!hasModuleAccess(currentUser, currentModule)) {
+      return (
+        <div className="max-w-2xl mx-auto my-12 px-4">
+          <div className="duo-card p-8 text-center space-y-4 animate-fade-slide">
+            <h2 className="text-2xl font-extrabold text-[var(--up-maroon)]">
+              No Active Modules Enabled
+            </h2>
+            <p className="text-base text-[var(--ink-muted)] leading-relaxed">
+              Your account does not currently have any workspace modules assigned. Please contact your school registrar or system administrator for access.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    switch (currentModule) {
+      case 'wellness_kudos':
+      case 'wellness_vent':
+      case 'wellness_concerns':
+      case 'wellness_mood':
+        return (
+          <StudentPortal
+            user={currentUser}
+            activeModule={currentModule}
+            onUserUpdate={setUser}
+            onSuccess={handleSuccess}
+            onError={handleError}
+          />
+        );
+
+      case 'teacher_monitoring':
+      case 'teacher_concerns':
+      case 'incident_file':
+      case 'incident_glc':
+      case 'incident_swc':
+        return (
+          <TeacherPortal
+            user={currentUser}
+            activeModule={currentModule}
+            onSuccess={handleSuccess}
+            onError={handleError}
+          />
+        );
+
+      case 'counselor_dashboard':
+      case 'counselor_vent':
+      case 'counselor_concerns':
+      case 'counselor_cases':
+      case 'counselor_incidents':
+      case 'counselor_audit':
+        return (
+          <CounselorPortal
+            user={currentUser}
+            activeModule={currentModule}
+            onSuccess={handleSuccess}
+            onError={handleError}
+          />
+        );
+
+      case 'principal_overview':
+      case 'principal_incidents':
+        return (
+          <PrincipalPortal
+            activeModule={currentModule}
+            onSuccess={handleSuccess}
+            onError={handleError}
+          />
+        );
+
+      case 'reports_analytics':
+        return (
+          <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 animate-fade-slide">
+            <ReportsPanel onError={handleError} />
+          </div>
+        );
+
+      case 'rbac_manage':
+        return (
+          <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 animate-fade-slide">
+            <PermissionMatrixPanel
+              currentUser={currentUser}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          </div>
+        );
+
+      case 'admin_users':
+      case 'admin_consents':
+      case 'admin_classes':
+      case 'admin_settings':
+      case 'admin_libraries':
+      case 'admin_retention':
+      case 'admin_audit':
+        return (
+          <AdminPortal
+            user={currentUser}
+            activeModule={currentModule}
+            onSuccess={handleSuccess}
+            onError={handleError}
+          />
+        );
+    }
+  };
+
   if (initializing) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
+      <div className="min-h-screen flex items-center justify-center text-base font-bold text-[var(--ink-muted)]">
         Verifying session...
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen text-slate-900">
+    <div className="min-h-screen text-[var(--ink)]">
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       {!user && publicRoute ? (
@@ -171,6 +354,7 @@ function SentinelShell() {
       ) : !user ? (
         <LoginPage
           onLoginSuccess={(u) => {
+            setSelectedModule(null);
             setUser(u);
             addToast('success', `Welcome back, ${u.first_name} ${u.last_name}!`);
           }}
@@ -182,59 +366,22 @@ function SentinelShell() {
         />
       ) : (
         <>
-          <Navbar
+          <SidebarShell
             user={user}
-            onLogout={handleLogout}
+            activeModule={activeModule}
+            onSelectModule={handleSelectModule}
+            comfortXL={comfortXL}
+            onToggleComfortXL={() => setComfortXL((prev) => !prev)}
             onOpenProfile={() => setProfileModalOpen(true)}
             onOpenDailyWidget={() => setDailyWidgetOpen(true)}
             onOpenHotlines={() => setHotlinesOpen(true)}
             onDemoSwitch={(email) => void handleDemoSwitch(email)}
-          />
-
-          <main className="pb-12">
+            onLogout={handleLogout}
+          >
             <PortalErrorBoundary>
-              {user.role === 'STUDENT' &&
-                (user.consent_record?.status !== 'GIVEN' || !user.consent_record?.student_assent) ? (
-                <PrivacyGateModal
-                  consent={user.consent_record || null}
-                  schoolName={settings.school_name || 'Campus Sentinel'}
-                  onAssentGranted={handleAssentGranted}
-                  onLogout={handleLogout}
-                  onError={handleError}
-                />
-              ) : user.role === 'STUDENT' ? (
-                <StudentPortal
-                  user={user}
-                  onUserUpdate={setUser}
-                  onSuccess={handleSuccess}
-                  onError={handleError}
-                />
-              ) : user.role === 'TEACHER' ? (
-                <TeacherPortal
-                  user={user}
-                  onSuccess={handleSuccess}
-                  onError={handleError}
-                />
-              ) : user.role === 'COUNSELOR' ? (
-                <CounselorPortal
-                  user={user}
-                  onSuccess={handleSuccess}
-                  onError={handleError}
-                />
-              ) : user.role === 'PRINCIPAL' ? (
-                <PrincipalPortal
-                  onSuccess={handleSuccess}
-                  onError={handleError}
-                />
-              ) : (
-                <AdminPortal
-                  user={user}
-                  onSuccess={handleSuccess}
-                  onError={handleError}
-                />
-              )}
+              {renderWorkspaceModule(user, activeModule)}
             </PortalErrorBoundary>
-          </main>
+          </SidebarShell>
 
           {(profileModalOpen || !user.profile_completed) && (
             <ProfileModal

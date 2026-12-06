@@ -23,6 +23,7 @@ import {
 import type {
   ClassGroup,
   ConsentRecord,
+  ModuleKey,
   QuoteItem,
   Role,
   SecurityAuditLog,
@@ -35,6 +36,7 @@ import { useSettings } from '../contexts/SettingsContext';
 
 interface AdminPortalProps {
   user: User;
+  activeModule?: ModuleKey;
   onSuccess: (msg: string) => void;
   onError: (msg: string) => void;
 }
