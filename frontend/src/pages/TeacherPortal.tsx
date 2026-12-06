@@ -712,7 +712,7 @@ export function TeacherPortal({
                 <span className="block text-base font-bold text-[var(--ink)] mb-2">
                   Observed Affective State
                 </span>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div className="flex flex-wrap gap-2.5">
                   {(['HAPPY', 'OKAY', 'SAD', 'ANGRY', 'ANXIOUS'] as const).map((m) => {
                     const selected = moodSelected === m;
                     return (
@@ -721,7 +721,7 @@ export function TeacherPortal({
                         type="button"
                         aria-pressed={selected}
                         onClick={() => setMoodSelected(m)}
-                        className={`duo-btn min-h-[48px] px-3 py-2 text-sm font-extrabold ${
+                        className={`duo-btn flex-1 min-w-[112px] min-h-[48px] px-4 py-2 text-base font-extrabold whitespace-nowrap ${
                           selected ? 'duo-btn-gold' : 'duo-btn-outline'
                         }`}
                       >

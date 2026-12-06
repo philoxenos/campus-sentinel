@@ -735,7 +735,7 @@ export function CounselorPortal({
                           <button
                             type="button"
                             onClick={() => void handleReviewVentEntry(entry.id)}
-                            className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-sm font-extrabold text-[var(--up-maroon)]"
+                            className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-base font-extrabold text-[var(--up-maroon)]"
                           >
                             <CheckCircle2 className="w-4 h-4" />
                             <span>Mark Reviewed</span>

@@ -610,7 +610,7 @@ export function StudentPortal({
                     <button
                       type="button"
                       onClick={() => void handleShowAnotherComfort()}
-                      className="duo-btn duo-btn-outline min-h-[48px] px-3.5 py-2 text-sm font-extrabold"
+                      className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-base font-extrabold"
                     >
                       <RefreshCw className="w-4 h-4" />
                       <span>Show Another</span>
@@ -816,7 +816,7 @@ export function StudentPortal({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {MOOD_CHOICES.map((m) => {
                     const active = moodScore === m.score;
                     return (
@@ -825,7 +825,7 @@ export function StudentPortal({
                         type="button"
                         onClick={() => setMoodScore(m.score)}
                         aria-pressed={active}
-                        className={`min-h-[88px] p-3 rounded-2xl border-2 border-b-4 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 ${
+                        className={`min-h-[92px] p-3.5 rounded-2xl border-2 border-b-4 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 ${
                           active
                             ? 'border-[var(--up-green)] bg-[var(--up-green-soft)] text-[var(--up-green)] shadow-xs'
                             : 'border-[var(--border)] bg-white text-[var(--ink)] hover:bg-[var(--canvas)]'
@@ -834,7 +834,7 @@ export function StudentPortal({
                         <span className="text-3xl leading-none" aria-hidden="true">
                           {m.emoji}
                         </span>
-                        <span className="text-sm font-extrabold leading-snug">{m.label}</span>
+                        <span className="text-base font-extrabold leading-snug">{m.label}</span>
                       </button>
                     );
                   })}
