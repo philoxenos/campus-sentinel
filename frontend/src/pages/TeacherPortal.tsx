@@ -6,7 +6,9 @@ import {
   Eye,
   Flag,
   Gavel,
+  RefreshCw,
   Scale,
+  ShieldAlert,
   Smile,
   Trash2,
   Users,
@@ -23,6 +25,8 @@ import type {
   User,
 } from '../types';
 import { api } from '../services/api';
+import { useSettings } from '../contexts/SettingsContext';
+import { hasModuleAccess } from '../config/modules';
 import { StudentDirectoryPicker } from '../components/StudentDirectoryPicker';
 
 interface TeacherPortalProps {
@@ -32,12 +36,49 @@ interface TeacherPortalProps {
   onError: (msg: string) => void;
 }
 
-type Tab = 'ROSTER' | 'MOOD' | 'CONCERNS' | 'INCIDENTS' | 'GLC' | 'SWC';
+type TeacherView = 'MONITORING' | 'CONCERNS' | 'INCIDENT_FILE' | 'GLC' | 'SWC';
 
-export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) {
-  const [tab, setTab] = useState<Tab>('ROSTER');
+const MODULE_VIEW_MAP: Partial<Record<ModuleKey, TeacherView>> = {
+  teacher_monitoring: 'MONITORING',
+  teacher_concerns: 'CONCERNS',
+  incident_file: 'INCIDENT_FILE',
+  incident_glc: 'GLC',
+  incident_swc: 'SWC',
+};
 
-  // Advisory Roster & Absences (Scoped strictly to Adviser's own classes)
+const MOOD_BADGE_MAP: Record<string, string> = {
+  HAPPY: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
+  OKAY: 'bg-sky-50 text-sky-900 border-sky-300',
+  SAD: 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]',
+  ANGRY: 'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]',
+  ANXIOUS: 'bg-orange-50 text-orange-900 border-orange-300',
+};
+
+const INCIDENT_STATUS_BADGE: Record<string, string> = {
+  FILED: 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]',
+  GLC_REVIEW: 'bg-sky-50 text-sky-900 border-sky-300',
+  SWC_EVALUATION: 'bg-orange-50 text-orange-900 border-orange-300',
+  PRINCIPAL_REVIEW:
+    'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]',
+  SETTLED: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
+  RESOLVED: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
+};
+
+export function TeacherPortal({
+  user,
+  activeModule = 'teacher_monitoring',
+  onSuccess,
+  onError,
+}: TeacherPortalProps) {
+  const { settings } = useSettings();
+  const schoolShort = settings.school_short_name || 'Campus';
+  const academicYear = settings.academic_year || '2026-2027';
+
+  const activeView: TeacherView = MODULE_VIEW_MAP[activeModule] || 'MONITORING';
+  const canGLC = hasModuleAccess(user, 'incident_glc');
+  const canSWC = hasModuleAccess(user, 'incident_swc');
+
+  // Advisory Roster & Absences
   const [classes, setClasses] = useState<ClassGroup[]>([]);
   const [roster, setRoster] = useState<
     Array<{
@@ -55,23 +96,23 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
   >([]);
   const [absences, setAbsences] = useState<AbsenceLog[]>([]);
   const [absStudentId, setAbsStudentId] = useState<number | ''>('');
-  const [absDate, setAbsDate] = useState(new Date().toISOString().slice(0, 10));
+  const [absDate, setAbsDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [absReason, setAbsReason] = useState('');
   const [absExcused, setAbsExcused] = useState(false);
 
-  // Teacher Quick Mood Flags (Ad-hoc)
+  // Quick Mood Flags & Behavioral Observations
   const [moodFlags, setMoodFlags] = useState<TeacherMoodFlag[]>([]);
   const [moodStudentId, setMoodStudentId] = useState<number | ''>('');
   const [moodSelected, setMoodSelected] = useState('SAD');
   const [moodNotes, setMoodNotes] = useState('');
 
-  // Behavioral Observations & Informal Concerns
   const [observations, setObservations] = useState<BehavioralObservation[]>([]);
   const [obsStudent, setObsStudent] = useState<DirectoryStudent | null>(null);
   const [obsCategory, setObsCategory] = useState('SOCIAL_WITHDRAWAL');
   const [obsSeverity, setObsSeverity] = useState('MILD');
   const [obsDetails, setObsDetails] = useState('');
 
+  // Informal & Escalated Concerns
   const [myConcerns, setMyConcerns] = useState<ConcernReport[]>([]);
   const [escalatedConcerns, setEscalatedConcerns] = useState<ConcernReport[]>([]);
   const [concStudent, setConcStudent] = useState<DirectoryStudent | null>(null);
@@ -94,60 +135,71 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
 
   const [swcQueue, setSwcQueue] = useState<FormalIncident[]>([]);
   const [swcRecMap, setSwcRecMap] = useState<Record<number, string>>({});
+
+  const [submittingId, setSubmittingId] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
 
-  const loadTab = useCallback(async (active: Tab) => {
-    try {
-      if (active === 'ROSTER') {
-        const [clsRes, absRes] = await Promise.all([api.teacher.getClasses(), api.teacher.getAbsences()]);
-        setClasses(clsRes.classes || []);
-        setRoster(clsRes.roster || []);
-        setAbsences(absRes.absences || []);
-        if (clsRes.roster?.length) {
-          const firstId = clsRes.roster[0].id;
-          setAbsStudentId((prev) => prev || firstId);
+  const loadView = useCallback(
+    async (view: TeacherView, quiet = false) => {
+      if (quiet) setRefreshing(true);
+      try {
+        if (view === 'MONITORING') {
+          const [clsRes, absRes, moodRes, obsRes] = await Promise.all([
+            api.teacher.getClasses(),
+            api.teacher.getAbsences(),
+            api.teacher.getMoodFlags(),
+            api.teacher.getObservations(),
+          ]);
+          const nextRoster = clsRes.roster || [];
+          setClasses(clsRes.classes || []);
+          setRoster(nextRoster);
+          setAbsences(absRes.absences || []);
+          setMoodFlags(moodRes.mood_flags || []);
+          setObservations(obsRes.observations || []);
+          if (nextRoster.length > 0) {
+            const firstId = nextRoster[0].id;
+            setAbsStudentId((prev) => prev || firstId);
+            setMoodStudentId((prev) => prev || firstId);
+          }
+        } else if (view === 'CONCERNS') {
+          const [mRes, eRes] = await Promise.all([
+            api.concerns.getMine(),
+            api.teacher.getEscalatedConcerns(),
+          ]);
+          setMyConcerns(mRes.concerns || []);
+          setEscalatedConcerns(eRes.concerns || []);
+        } else if (view === 'INCIDENT_FILE') {
+          const res = await api.incidents.getMine();
+          setMyIncidents(res.incidents || []);
+        } else if (view === 'GLC' && canGLC) {
+          const res = await api.incidents.getGLCQueue();
+          setGlcQueue(res.incidents || []);
+        } else if (view === 'SWC' && canSWC) {
+          const res = await api.incidents.getSWCQueue();
+          setSwcQueue(res.incidents || []);
         }
-      } else if (active === 'MOOD') {
-        const [clsRes, moodRes] = await Promise.all([api.teacher.getClasses(), api.teacher.getMoodFlags()]);
-        setRoster(clsRes.roster || []);
-        setMoodFlags(moodRes.mood_flags || []);
-        if (clsRes.roster?.length) {
-          const firstId = clsRes.roster[0].id;
-          setMoodStudentId((prev) => prev || firstId);
-        }
-      } else if (active === 'CONCERNS') {
-        const [oRes, mRes, eRes] = await Promise.all([
-          api.teacher.getObservations(),
-          api.concerns.getMine(),
-          api.teacher.getEscalatedConcerns(),
-        ]);
-        setObservations(oRes.observations || []);
-        setMyConcerns(mRes.concerns || []);
-        setEscalatedConcerns(eRes.concerns || []);
-      } else if (active === 'INCIDENTS') {
-        const res = await api.incidents.getMine();
-        setMyIncidents(res.incidents || []);
-      } else if (active === 'GLC' && user.is_glc) {
-        const res = await api.incidents.getGLCQueue();
-        setGlcQueue(res.incidents || []);
-      } else if (active === 'SWC' && user.is_swc_member) {
-        const res = await api.incidents.getSWCQueue();
-        setSwcQueue(res.incidents || []);
+      } catch (err) {
+        onErrorRef.current(
+          err instanceof Error ? err.message : 'Unable to load faculty workspace data.'
+        );
+      } finally {
+        setRefreshing(false);
       }
-    } catch (err) {
-      onErrorRef.current(err instanceof Error ? err.message : 'Unable to load teacher data.');
-    }
-  }, [user.is_glc, user.is_swc_member]);
+    },
+    [canGLC, canSWC]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadTab(tab);
+      void loadView(activeView, false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [tab, loadTab]);
+  }, [activeView, loadView]);
 
   const handleLogAbsence = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,7 +213,7 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
       });
       setAbsReason('');
       onSuccess(`Absence recorded (Current Student Tier: ${res.risk_level}).`);
-      await loadTab('ROSTER');
+      await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed logging absence.');
     }
@@ -171,7 +223,7 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
     try {
       await api.teacher.deleteAbsence(id);
       onSuccess('Absence entry removed.');
-      await loadTab('ROSTER');
+      await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed removing absence.');
     }
@@ -188,7 +240,7 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
       });
       setMoodNotes('');
       onSuccess(`Observed mood flagged for Guidance review (${res.risk_level}).`);
-      await loadTab('MOOD');
+      await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed flagging mood.');
     }
@@ -210,7 +262,7 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
       setObsDetails('');
       setObsStudent(null);
       onSuccess('Observation logged cleanly.');
-      await loadTab('CONCERNS');
+      await loadView('MONITORING', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed logging observation.');
     }
@@ -233,7 +285,7 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
       setConcLocation('');
       setConcDetails('');
       onSuccess(`Informal concern sent to Grade-Pair Counselor (${created.tracking_code}).`);
-      await loadTab('CONCERNS');
+      await loadView('CONCERNS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed submitting concern.');
     }
@@ -259,24 +311,28 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
       setIncLocation('');
       setIncDesc('');
       onSuccess(`Formal Incident filed (${created.reference_code} · 30 working-day SLA started).`);
-      await loadTab('INCIDENTS');
+      await loadView('INCIDENT_FILE', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed filing formal incident.');
     }
   };
 
   const handleGLCClassify = async (id: number, classification: 'MINOR' | 'MAJOR') => {
+    setSubmittingId(id);
     try {
       await api.incidents.classifyByGLC(id, {
         classification,
         glc_notes: glcNotesMap[id] || `${classification} classification completed`,
-        settlement_details: classification === 'MINOR' ? (glcSettleMap[id] || 'Settled at GLC conference') : '',
+        settlement_details:
+          classification === 'MINOR' ? glcSettleMap[id] || 'Settled at GLC conference' : '',
         parent_contacted: true,
       });
       onSuccess(`Incident classified as ${classification}.`);
-      await loadTab('GLC');
+      await loadView('GLC', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed classifying incident.');
+    } finally {
+      setSubmittingId(null);
     }
   };
 
@@ -286,616 +342,1230 @@ export function TeacherPortal({ user, onSuccess, onError }: TeacherPortalProps) 
       onError('Enter SWC evaluation recommendation before forwarding to Principal.');
       return;
     }
+    setSubmittingId(id);
     try {
-      await api.incidents.evaluateBySWC(id, { swc_recommendation: rec, parent_contacted: true });
+      await api.incidents.evaluateBySWC(id, {
+        swc_recommendation: rec,
+        parent_contacted: true,
+      });
       onSuccess('SWC recommendation forwarded for Principal Decision.');
-      await loadTab('SWC');
+      await loadView('SWC', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed submitting SWC evaluation.');
+    } finally {
+      setSubmittingId(null);
     }
   };
 
+  const headerMeta: Record<
+    TeacherView,
+    { title: string; badge: string; subtitle: string; Icon: typeof Users }
+  > = {
+    MONITORING: {
+      title: 'Class Monitoring & Advisory Log',
+      badge: user.role === 'TEACHER' ? 'Advisory Roster Scoped' : 'Campus Oversight Access',
+      subtitle:
+        'Manage advised section rosters, absent-only attendance logs, ad-hoc observed mood flags, and behavioral observations.',
+      Icon: Users,
+    },
+    CONCERNS: {
+      title: 'Escalated Concerns & Informal Reports',
+      badge: 'Counselor Escalation Pipeline',
+      subtitle:
+        'Review concerns escalated by Guidance and submit named informal welfare concerns for counselor triage.',
+      Icon: Eye,
+    },
+    INCIDENT_FILE: {
+      title: 'File Formal Incident',
+      badge: '30 Working-Day SLA',
+      subtitle:
+        'Submit formal disciplinary incident reports routed directly to the Grade Level Coordinator queue.',
+      Icon: AlertTriangle,
+    },
+    GLC: {
+      title: 'GLC Review Queue',
+      badge: user.glc_grade_level ? `GLC · Grade ${user.glc_grade_level}` : 'GLC Case Conference',
+      subtitle:
+        'Classify formal incidents as Minor (settled) or Major (escalated to SWC) with conflict-of-interest safeguards.',
+      Icon: Scale,
+    },
+    SWC: {
+      title: 'SWC Evaluation Queue',
+      badge: user.swc_grade_level
+        ? `SWC · Grade ${user.swc_grade_level}`
+        : 'Student Welfare Committee',
+      subtitle:
+        'Evaluate escalated Major formal incidents and forward panel recommendations to the Office of the Principal.',
+      Icon: Gavel,
+    },
+  };
+
+  const meta = headerMeta[activeView];
+  const HeaderIcon = meta.Icon;
+
   return (
     <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
-      {/* Header */}
-      <div className="relative overflow-hidden rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-white via-emerald-50/50 to-teal-50/40 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Faculty &amp; Advisory Workbench</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Advisory Roster Scoped · Absence-Only Logging &amp; Escalation Pipelines
-          </p>
-        </div>
+      {/* Header Banner */}
+      <div className="duo-card overflow-hidden">
+        <div className="bg-gradient-to-r from-[var(--up-gold-soft)] via-white to-[var(--up-green-soft)] p-6 sm:p-7 flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-[var(--up-green)] border-2 border-[var(--up-green-lip)] flex items-center justify-center text-white shrink-0 shadow-xs">
+              <HeaderIcon className="w-7 h-7 text-[var(--up-gold)]" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl sm:text-[28px] font-extrabold text-[var(--ink)] tracking-tight leading-tight">
+                  {meta.title}
+                </h1>
+                <span className="inline-flex items-center px-3.5 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-2 border-[var(--up-gold)]">
+                  {meta.badge}
+                </span>
+              </div>
+              <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+                {meta.subtitle}
+              </p>
+              <p className="text-base font-bold text-[var(--ink)]">
+                {schoolShort} · {academicYear}
+              </p>
+            </div>
+          </div>
 
-        <nav className="flex flex-wrap gap-2">
-          {[
-            { id: 'ROSTER' as Tab, label: 'Advisory Roster & Absences', icon: Users },
-            { id: 'MOOD' as Tab, label: 'Quick Mood Flag', icon: Smile },
-            { id: 'CONCERNS' as Tab, label: 'Observations & Concerns', icon: Flag },
-            { id: 'INCIDENTS' as Tab, label: 'Formal Incidents', icon: AlertTriangle },
-            ...(user.is_glc ? [{ id: 'GLC' as Tab, label: 'GLC Case Conference', icon: Scale }] : []),
-            ...(user.is_swc_member ? [{ id: 'SWC' as Tab, label: 'SWC Panel Review', icon: Gavel }] : []),
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+          <button
+            type="button"
+            onClick={() => void loadView(activeView, true)}
+            disabled={refreshing}
+            className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base shrink-0"
+          >
+            <RefreshCw className={`w-5 h-5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Advisory Roster & Absence-Only Logger */}
-      {tab === 'ROSTER' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form onSubmit={handleLogAbsence} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 h-fit shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <CalendarX2 className="w-4 h-4 text-amber-600" />
-              Log Student Absence (Absent-Only)
-            </h2>
-            <p className="text-[11px] text-slate-500">
-              Only log absent students from your advised sections. 3+ consecutive school-day unexcused absences auto-flag Guidance.
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Advisee *</label>
-              <select
-                required
-                value={absStudentId}
-                onChange={(e) => setAbsStudentId(Number(e.target.value))}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
-              >
-                {roster.length === 0 && <option value="">No assigned advisees</option>}
-                {roster.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.last_name}, {s.first_name} (G{s.grade_level} {s.section_name})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Absence Date *</label>
-              <input
-                type="date"
-                required
-                value={absDate}
-                onChange={(e) => setAbsDate(e.target.value)}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Reason / Notes</label>
-              <input
-                type="text"
-                value={absReason}
-                onChange={(e) => setAbsReason(e.target.value)}
-                placeholder="e.g., No parent excuse note received"
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
-              />
-            </div>
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={absExcused}
-                onChange={(e) => setAbsExcused(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              Excused Absence (Medical / Guardian Verified)
-            </label>
-            <button
-              type="submit"
-              disabled={!absStudentId}
-              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              Record Absence
-            </button>
-          </form>
-
-          <div className="lg:col-span-2 space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900 mb-3">
-                My Advisory Sections ({classes.map((c) => `G${c.grade_level} ${c.section_name}`).join(', ') || 'None'})
-              </h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="text-slate-500 border-b border-slate-100">
-                    <tr>
-                      <th className="py-2 text-left">Student ID</th>
-                      <th className="py-2 text-left">Name</th>
-                      <th className="py-2 text-left">Section</th>
-                      <th className="py-2 text-left">RA 10173 Consent</th>
-                      <th className="py-2 text-right">30d Absences</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {roster.map((s) => (
-                      <tr key={s.id}>
-                        <td className="py-2 font-mono text-slate-500">{s.student_id_number}</td>
-                        <td className="py-2 font-semibold text-slate-800">
-                          {s.first_name} {s.last_name}
-                          {s.has_unreviewed_flags && (
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px]">Flagged</span>
-                          )}
-                        </td>
-                        <td className="py-2">G{s.grade_level} {s.section_name}</td>
-                        <td className="py-2">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${s.consent_status === 'GIVEN'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-amber-50 text-amber-800'
-                              }`}
-                          >
-                            {s.consent_status} {s.student_assent ? '· Assent ✓' : ''}
-                          </span>
-                        </td>
-                        <td className="py-2 text-right font-bold tabular-nums">{s.absence_count_30d}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900 mb-3">Recent Advisory Absence Logs</h3>
-              <div className="space-y-2 max-h-60 overflow-y-auto">
-                {absences.map((a) => (
-                  <div key={a.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="font-mono font-bold text-slate-700 mr-2">{a.absence_date}</span>
-                      <span className="font-semibold text-slate-900">
-                        {a.student ? `${a.student.first_name} ${a.student.last_name}` : `Student #${a.student_id}`}
-                      </span>
-                      <span className="ml-2 text-slate-500">{a.is_excused ? '(Excused)' : '(Unexcused)'} · {a.reason}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteAbsence(a.id)}
-                      className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
-                      title="Delete Absence Entry"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Teacher Quick Mood Flag */}
-      {tab === 'MOOD' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <form onSubmit={handleLogMoodFlag} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900">Ad-Hoc Observed Mood Flag</h2>
-            <p className="text-xs text-slate-500">
-              Flag noticeable affective shifts (Sad, Angry, Anxious) during homeroom to alert Guidance Counselors early.
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Advisee *</label>
-              <select
-                required
-                value={moodStudentId}
-                onChange={(e) => setMoodStudentId(Number(e.target.value))}
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
-              >
-                {roster.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.last_name}, {s.first_name} (G{s.grade_level} {s.section_name})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Observed Affective State</label>
-              <div className="grid grid-cols-5 gap-2">
-                {(['HAPPY', 'OKAY', 'SAD', 'ANGRY', 'ANXIOUS'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMoodSelected(m)}
-                    className={`py-2 rounded-lg text-[11px] font-bold border cursor-pointer ${moodSelected === m ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'
-                      }`}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Context / Classroom Notes</label>
-              <textarea
-                rows={3}
-                value={moodNotes}
-                onChange={(e) => setMoodNotes(e.target.value)}
-                placeholder="Brief objective note on observed behavior..."
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={!moodStudentId}
-              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              Submit Observed Mood Flag
-            </button>
-          </form>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-            <h3 className="text-sm font-bold text-slate-900">Recent Mood Flags Logged</h3>
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {moodFlags.map((mf) => (
-                <div key={mf.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-900">
-                      {mf.student ? `${mf.student.first_name} ${mf.student.last_name}` : `Student #${mf.student_id}`}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700">
-                      {mf.mood_selected}
-                    </span>
-                  </div>
-                  <p className="text-slate-600">{mf.notes || 'No extra notes'}</p>
-                  <div className="text-[10px] text-slate-400">{mf.check_date}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Observations, Informal Concerns & Counselor Escalations */}
-      {tab === 'CONCERNS' && (
+      {/* CLASS MONITORING: ROSTER & ABSENCES + MOOD FLAGS + BEHAVIORAL OBSERVATIONS */}
+      {activeView === 'MONITORING' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <form onSubmit={handleCreateObs} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <h2 className="text-sm font-bold text-slate-900">Log Behavioral Observation</h2>
-              <StudentDirectoryPicker selectedId={obsStudent?.id ?? null} onSelect={setObsStudent} />
-              <div className="grid grid-cols-2 gap-3">
-                <select
-                  value={obsCategory}
-                  onChange={(e) => setObsCategory(e.target.value)}
-                  className="text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
+          {/* Row 1: Roster & Absent-Only Logger */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={handleLogAbsence}
+              className="xl:col-span-4 duo-card p-6 sm:p-7 space-y-4"
+            >
+              <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <CalendarX2 className="w-6 h-6 text-[var(--up-maroon)] shrink-0" />
+                <span>Log Student Absence (Absent-Only)</span>
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+                Only log absent students from your advised sections. Consecutive unexcused absences
+                automatically flag Guidance.
+              </p>
+
+              <div>
+                <label
+                  htmlFor="abs-student"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
                 >
-                  <option value="SOCIAL_WITHDRAWAL">Social Withdrawal</option>
-                  <option value="AGGRESSION">Aggression</option>
-                  <option value="ACADEMIC_DROP">Academic Drop</option>
-                  <option value="DISRUPTIVE">Disruptive Conduct</option>
-                  <option value="DISTRESS">Emotional Distress</option>
-                  <option value="POSITIVE_GROWTH">Positive Growth (0 risk)</option>
-                </select>
+                  Advisee *
+                </label>
                 <select
-                  value={obsSeverity}
-                  onChange={(e) => setObsSeverity(e.target.value)}
-                  className="text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  id="abs-student"
+                  required
+                  value={absStudentId}
+                  onChange={(e) => setAbsStudentId(Number(e.target.value))}
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                 >
-                  <option value="MILD">Mild</option>
-                  <option value="MODERATE">Moderate</option>
-                  <option value="URGENT">Urgent</option>
+                  {roster.length === 0 && <option value="">No assigned advisees</option>}
+                  {roster.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.last_name}, {s.first_name} (G{s.grade_level} {s.section_name})
+                    </option>
+                  ))}
                 </select>
               </div>
-              <textarea
-                rows={3}
-                value={obsDetails}
-                onChange={(e) => setObsDetails(e.target.value)}
-                placeholder="Objective narrative of behavior..."
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
-              />
-              <button type="submit" className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer">
-                Record Observation
-              </button>
-            </form>
 
-            <form onSubmit={handleCreateConcern} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <h2 className="text-sm font-bold text-slate-900">Submit Named Informal Concern to Guidance</h2>
-              <StudentDirectoryPicker selectedId={concStudent?.id ?? null} onSelect={setConcStudent} />
-              <div className="grid grid-cols-2 gap-3">
-                <select
-                  value={concCategory}
-                  onChange={(e) => setConcCategory(e.target.value)}
-                  className="text-sm px-3 py-2 rounded-lg border border-slate-200 bg-white"
+              <div>
+                <label
+                  htmlFor="abs-date"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
                 >
-                  <option value="WELFARE">Student Welfare</option>
-                  <option value="BULLYING">Suspected Bullying</option>
-                  <option value="ABSENTEEISM">Attendance / Home Concern</option>
-                  <option value="OTHER">Other</option>
-                </select>
+                  Absence Date *
+                </label>
                 <input
-                  type="text"
-                  value={concLocation}
-                  onChange={(e) => setConcLocation(e.target.value)}
-                  placeholder="Location"
-                  className="text-sm px-3 py-2 rounded-lg border border-slate-200"
+                  id="abs-date"
+                  type="date"
+                  required
+                  value={absDate}
+                  onChange={(e) => setAbsDate(e.target.value)}
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                 />
               </div>
-              <textarea
-                rows={3}
-                value={concDetails}
-                onChange={(e) => setConcDetails(e.target.value)}
-                placeholder="Details for Grade-Pair Counselor review..."
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
-              />
-              <button type="submit" className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
-                Submit Concern to Counselor
+
+              <div>
+                <label
+                  htmlFor="abs-reason"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Reason / Notes
+                </label>
+                <input
+                  id="abs-reason"
+                  type="text"
+                  value={absReason}
+                  onChange={(e) => setAbsReason(e.target.value)}
+                  placeholder="e.g., No parent excuse note received"
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                />
+              </div>
+
+              <label className="min-h-[48px] flex items-center gap-3 px-4 py-2.5 rounded-xl border-2 border-[var(--border)] bg-[var(--canvas)] text-base font-bold text-[var(--ink)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={absExcused}
+                  onChange={(e) => setAbsExcused(e.target.checked)}
+                  className="w-5 h-5 rounded border-stone-400 accent-[var(--up-green)] shrink-0"
+                />
+                <span>Excused Absence (Medical / Guardian Verified)</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={!absStudentId}
+                className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+              >
+                Record Absence
               </button>
             </form>
+
+            <div className="xl:col-span-8 space-y-6">
+              <div className="duo-card p-6 sm:p-7 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                    Advisory Sections (
+                    {classes.map((c) => `G${c.grade_level} ${c.section_name}`).join(', ') || 'None'}
+                    )
+                  </h2>
+                  <span className="px-3.5 py-1 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)] tabular-nums">
+                    {roster.length} {roster.length === 1 ? 'student' : 'students'}
+                  </span>
+                </div>
+
+                {roster.length === 0 ? (
+                  <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+                    No active students found in your assigned advisory sections.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border-2 border-[var(--border)]">
+                    <table className="w-full text-base">
+                      <thead className="bg-[var(--canvas)] border-b-2 border-[var(--border)]">
+                        <tr>
+                          <th className="py-4 px-4 text-left">Student ID</th>
+                          <th className="py-4 px-4 text-left">Name</th>
+                          <th className="py-4 px-4 text-left">Section</th>
+                          <th className="py-4 px-4 text-left">RA 10173 Consent</th>
+                          <th className="py-4 px-4 text-right">30d Absences</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border)]">
+                        {roster.map((s) => (
+                          <tr key={s.id} className="hover:bg-[var(--canvas)]/60">
+                            <td className="py-4 px-4 font-mono text-base font-semibold text-[var(--ink-muted)] whitespace-nowrap">
+                              {s.student_id_number}
+                            </td>
+                            <td className="py-4 px-4 font-extrabold text-[var(--ink)]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span>
+                                  {s.first_name} {s.last_name}
+                                </span>
+                                {s.has_unreviewed_flags && (
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border border-[var(--up-maroon-border)] text-[13px] font-extrabold">
+                                    Flagged
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-4 px-4 font-semibold text-[var(--ink)] whitespace-nowrap">
+                              G{s.grade_level} {s.section_name}
+                            </td>
+                            <td className="py-4 px-4">
+                              <span
+                                className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                                  s.consent_status === 'GIVEN'
+                                    ? 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]'
+                                    : 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]'
+                                }`}
+                              >
+                                {s.consent_status} {s.student_assent ? '· Assent ✓' : ''}
+                              </span>
+                            </td>
+                            <td className="py-4 px-4 text-right font-black tabular-nums text-[var(--ink)]">
+                              {s.absence_count_30d}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="duo-card p-6 sm:p-7 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                    Recent Advisory Absence Logs
+                  </h2>
+                  <span className="px-3.5 py-1 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)] tabular-nums">
+                    {absences.length} logged
+                  </span>
+                </div>
+
+                {absences.length === 0 ? (
+                  <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-6 text-center text-[17px] text-[var(--ink-muted)]">
+                    No absence entries logged yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                    {absences.map((a) => (
+                      <div
+                        key={a.id}
+                        className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="space-y-0.5 text-base">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-extrabold text-[var(--ink)]">
+                              {a.absence_date}
+                            </span>
+                            <span className="font-extrabold text-[var(--ink)]">
+                              {a.student
+                                ? `${a.student.first_name} ${a.student.last_name}`
+                                : `Student #${a.student_id}`}
+                            </span>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[13px] font-extrabold border ${
+                                a.is_excused
+                                  ? 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]'
+                                  : 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]'
+                              }`}
+                            >
+                              {a.is_excused ? 'Excused' : 'Unexcused'}
+                            </span>
+                          </div>
+                          {a.reason && (
+                            <p className="text-[17px] text-[var(--ink-muted)]">{a.reason}</p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteAbsence(a.id)}
+                          aria-label={`Delete absence entry on ${a.absence_date}`}
+                          title="Delete Absence Entry"
+                          className="duo-btn duo-btn-outline min-h-[48px] min-w-[48px] px-3 text-[var(--up-maroon)]"
+                        >
+                          <Trash2 className="w-5 h-5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Eye className="w-4 h-4 text-indigo-600" />
-                Escalated Advisory Concerns from Guidance
-              </h3>
-              {escalatedConcerns.length === 0 ? (
-                <p className="text-xs text-slate-400">No counselor escalations assigned to your advisory.</p>
+          {/* Row 2: Quick Mood Flag */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={handleLogMoodFlag}
+              className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4"
+            >
+              <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <Smile className="w-6 h-6 text-[var(--up-green)] shrink-0" />
+                <span>Ad-Hoc Observed Mood Flag</span>
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+                Flag noticeable affective shifts (Sad, Angry, Anxious) during homeroom to alert
+                Guidance Counselors early.
+              </p>
+
+              <div>
+                <label
+                  htmlFor="mood-flag-student"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Advisee *
+                </label>
+                <select
+                  id="mood-flag-student"
+                  required
+                  value={moodStudentId}
+                  onChange={(e) => setMoodStudentId(Number(e.target.value))}
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                >
+                  {roster.length === 0 && <option value="">No assigned advisees</option>}
+                  {roster.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.last_name}, {s.first_name} (G{s.grade_level} {s.section_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <span className="block text-base font-bold text-[var(--ink)] mb-2">
+                  Observed Affective State
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {(['HAPPY', 'OKAY', 'SAD', 'ANGRY', 'ANXIOUS'] as const).map((m) => {
+                    const selected = moodSelected === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setMoodSelected(m)}
+                        className={`duo-btn min-h-[48px] px-3 py-2 text-sm font-extrabold ${
+                          selected ? 'duo-btn-gold' : 'duo-btn-outline'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mood-flag-notes"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Context / Classroom Notes
+                </label>
+                <textarea
+                  id="mood-flag-notes"
+                  rows={3}
+                  value={moodNotes}
+                  onChange={(e) => setMoodNotes(e.target.value)}
+                  placeholder="Brief objective note on observed behavior..."
+                  className="w-full min-h-[96px] text-base px-4 py-3 rounded-xl border-2 bg-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!moodStudentId}
+                className="duo-btn duo-btn-green w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+              >
+                Submit Observed Mood Flag
+              </button>
+            </form>
+
+            <div className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                  Recent Mood Flags Logged
+                </h2>
+                <span className="px-3.5 py-1 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)] tabular-nums">
+                  {moodFlags.length} logged
+                </span>
+              </div>
+
+              {moodFlags.length === 0 ? (
+                <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+                  No observed mood flags recorded yet.
+                </div>
               ) : (
-                <div className="space-y-2.5">
-                  {escalatedConcerns.map((rpt) => (
-                    <div key={rpt.id} className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 text-xs space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900">{rpt.subject_student_name} · {rpt.category}</span>
-                        <span className="font-mono text-slate-500">{rpt.tracking_code}</span>
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                  {moodFlags.map((mf) => (
+                    <div
+                      key={mf.id}
+                      className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-4 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-base font-extrabold text-[var(--ink)]">
+                          {mf.student
+                            ? `${mf.student.first_name} ${mf.student.last_name}`
+                            : `Student #${mf.student_id}`}
+                        </span>
+                        <span
+                          className={`px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                            MOOD_BADGE_MAP[mf.mood_selected] ||
+                            'bg-stone-100 text-stone-800 border-stone-300'
+                          }`}
+                        >
+                          {mf.mood_selected}
+                        </span>
                       </div>
-                      <p className="text-slate-700">{rpt.observation_details}</p>
-                      {rpt.gc_notes && (
-                        <div className="bg-white border border-amber-200 rounded p-2 text-slate-800">
-                          <strong>Counselor Directive:</strong> {rpt.gc_notes}
-                        </div>
-                      )}
-                      <div className="text-[11px] font-semibold">
-                        {rpt.reporter_disclosed
-                          ? `Disclosed Reporter: ${rpt.reporter_name || 'Provided'} (${rpt.reporter_email || 'on file'})`
-                          : 'Reporter Identity Protected (Withheld by Guidance)'}
+                      <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                        {mf.notes || 'No extra classroom notes added.'}
+                      </p>
+                      <div className="font-mono text-sm font-semibold text-[var(--ink-muted)]">
+                        {mf.check_date}
                       </div>
                     </div>
                   ))}
                 </div>
               )}
             </div>
+          </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900">My Logged Observations &amp; Concerns ({observations.length + myConcerns.length})</h3>
-              <div className="space-y-2 max-h-72 overflow-y-auto">
-                {observations.map((o) => (
-                  <div key={`obs-${o.id}`} className="rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs">
-                    <span className="font-semibold text-slate-900">
-                      {o.student ? `${o.student.first_name} ${o.student.last_name}` : `Student #${o.student_id}`}
-                    </span>
-                    <span className="mx-1.5 text-slate-300">·</span>
-                    <span className="font-medium text-indigo-700">{o.category} ({o.severity})</span>
-                    <p className="text-slate-600 mt-0.5">{o.details}</p>
-                  </div>
-                ))}
-                {myConcerns.map((c) => (
-                  <div key={`conc-${c.id}`} className="rounded-lg border border-slate-100 bg-white p-2.5 text-xs">
-                    <span className="font-mono font-bold text-slate-500 mr-2">{c.tracking_code}</span>
-                    <span className="font-semibold">{c.subject_student_name}</span> — {c.status}
-                  </div>
-                ))}
+          {/* Row 3: Behavioral Observations */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={handleCreateObs}
+              className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4"
+            >
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Log Behavioral Observation
+              </h2>
+
+              <StudentDirectoryPicker
+                selectedId={obsStudent?.id ?? null}
+                onSelect={setObsStudent}
+                label="Select Student Observed *"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="obs-category"
+                    className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                  >
+                    Observation Category
+                  </label>
+                  <select
+                    id="obs-category"
+                    value={obsCategory}
+                    onChange={(e) => setObsCategory(e.target.value)}
+                    className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                  >
+                    <option value="SOCIAL_WITHDRAWAL">Social Withdrawal</option>
+                    <option value="AGGRESSION">Aggression</option>
+                    <option value="ACADEMIC_DROP">Academic Drop</option>
+                    <option value="DISRUPTIVE">Disruptive Conduct</option>
+                    <option value="DISTRESS">Emotional Distress</option>
+                    <option value="POSITIVE_GROWTH">Positive Growth (0 risk)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="obs-severity"
+                    className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                  >
+                    Severity
+                  </label>
+                  <select
+                    id="obs-severity"
+                    value={obsSeverity}
+                    onChange={(e) => setObsSeverity(e.target.value)}
+                    className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                  >
+                    <option value="MILD">Mild</option>
+                    <option value="MODERATE">Moderate</option>
+                    <option value="URGENT">Urgent</option>
+                  </select>
+                </div>
               </div>
+
+              <div>
+                <label
+                  htmlFor="obs-details"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Objective Narrative *
+                </label>
+                <textarea
+                  id="obs-details"
+                  rows={3}
+                  value={obsDetails}
+                  onChange={(e) => setObsDetails(e.target.value)}
+                  placeholder="Objective narrative of behavior..."
+                  className="w-full min-h-[108px] text-base px-4 py-3 rounded-xl border-2 bg-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+              >
+                Record Observation
+              </button>
+            </form>
+
+            <div className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                  My Logged Behavioral Observations
+                </h2>
+                <span className="px-3.5 py-1 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)] tabular-nums">
+                  {observations.length} logged
+                </span>
+              </div>
+
+              {observations.length === 0 ? (
+                <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+                  No behavioral observations recorded yet.
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                  {observations.map((o) => (
+                    <div
+                      key={o.id}
+                      className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-4 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-base font-extrabold text-[var(--ink)]">
+                          {o.student
+                            ? `${o.student.first_name} ${o.student.last_name}`
+                            : `Student #${o.student_id}`}
+                        </span>
+                        <span className="px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border border-[var(--up-gold)]">
+                          {o.category} · {o.severity}
+                        </span>
+                      </div>
+                      <p className="text-[17px] text-[var(--ink)] leading-relaxed">{o.details}</p>
+                      <div className="font-mono text-sm font-semibold text-[var(--ink-muted)]">
+                        {o.observation_date}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Formal Incident Filing Tab */}
-      {tab === 'INCIDENTS' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <form onSubmit={handleFileFormal} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900">File Formal Disciplinary Incident (PMP 5.10)</h2>
-            <p className="text-xs text-slate-500">
-              Routed directly to Grade Level Coordinator (GLC) for classification with a 30 working-day SLA.
-            </p>
-            <StudentDirectoryPicker selectedId={incStudent?.id ?? null} onSelect={setIncStudent} />
+      {/* ESCALATED CONCERNS & INFORMAL CONCERN SUBMISSION */}
+      {activeView === 'CONCERNS' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div className="xl:col-span-6 space-y-6">
+            <form onSubmit={handleCreateConcern} className="duo-card p-6 sm:p-7 space-y-4">
+              <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <Flag className="w-6 h-6 text-[var(--up-green)] shrink-0" />
+                <span>Submit Named Informal Concern to Guidance</span>
+              </h2>
+
+              <StudentDirectoryPicker
+                selectedId={concStudent?.id ?? null}
+                onSelect={setConcStudent}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="teacher-conc-cat"
+                    className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                  >
+                    Concern Category
+                  </label>
+                  <select
+                    id="teacher-conc-cat"
+                    value={concCategory}
+                    onChange={(e) => setConcCategory(e.target.value)}
+                    className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                  >
+                    <option value="WELFARE">Student Welfare</option>
+                    <option value="BULLYING">Suspected Bullying</option>
+                    <option value="ABSENTEEISM">Attendance / Home Concern</option>
+                    <option value="OTHER">Other</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="teacher-conc-loc"
+                    className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                  >
+                    Location
+                  </label>
+                  <input
+                    id="teacher-conc-loc"
+                    type="text"
+                    value={concLocation}
+                    onChange={(e) => setConcLocation(e.target.value)}
+                    placeholder="e.g., Homeroom, Hallway"
+                    className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="teacher-conc-details"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Details for Guidance Review *
+                </label>
+                <textarea
+                  id="teacher-conc-details"
+                  rows={4}
+                  value={concDetails}
+                  onChange={(e) => setConcDetails(e.target.value)}
+                  placeholder="Details for Grade-Pair Counselor review..."
+                  className="w-full min-h-[120px] text-base px-4 py-3 rounded-xl border-2 bg-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="duo-btn duo-btn-green w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+              >
+                Submit Concern to Counselor
+              </button>
+            </form>
+
+            <div className="duo-card p-6 sm:p-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                  My Submitted Concerns
+                </h2>
+                <span className="px-3.5 py-1 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)] tabular-nums">
+                  {myConcerns.length}
+                </span>
+              </div>
+
+              {myConcerns.length === 0 ? (
+                <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-6 text-center text-[17px] text-[var(--ink-muted)]">
+                  You have not submitted any informal concerns yet.
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                  {myConcerns.map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-4 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-base font-extrabold text-[var(--ink)]">
+                          {c.tracking_code}
+                        </span>
+                        <span className="px-3 py-1 rounded-full text-[13px] font-extrabold bg-white border border-[var(--border)] text-[var(--ink)]">
+                          {c.status}
+                        </span>
+                      </div>
+                      <div className="text-base font-bold text-[var(--ink)]">
+                        {c.subject_student_name} · {c.category}
+                      </div>
+                      <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+                        {c.observation_details}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <Eye className="w-6 h-6 text-[var(--up-maroon)] shrink-0" />
+                <span>Escalated Advisory Concerns from Guidance</span>
+              </h2>
+              <span className="px-3.5 py-1 rounded-full bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] text-[13px] font-extrabold text-[var(--up-gold-ink)] tabular-nums">
+                {escalatedConcerns.length} assigned
+              </span>
+            </div>
+
+            {escalatedConcerns.length === 0 ? (
+              <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+                No counselor escalations assigned to your advisory.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {escalatedConcerns.map((rpt) => (
+                  <div
+                    key={rpt.id}
+                    className="rounded-2xl border-2 border-[var(--up-gold)] bg-[var(--up-gold-soft)]/50 p-5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-lg font-extrabold text-[var(--ink)]">
+                        {rpt.subject_student_name} · {rpt.category}
+                      </span>
+                      <span className="px-3 py-1 rounded-xl bg-white border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                        {rpt.tracking_code}
+                      </span>
+                    </div>
+
+                    <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                      {rpt.observation_details}
+                    </p>
+
+                    {rpt.gc_notes && (
+                      <div className="bg-white border-2 border-[var(--up-gold)] rounded-xl p-4 text-[17px] text-[var(--ink)] leading-relaxed">
+                        <strong className="font-extrabold">Counselor Directive:</strong>{' '}
+                        {rpt.gc_notes}
+                      </div>
+                    )}
+
+                    <div className="inline-flex items-center px-3.5 py-1.5 rounded-full text-sm font-extrabold border bg-white border-[var(--border)] text-[var(--ink)]">
+                      {rpt.reporter_disclosed
+                        ? `Disclosed Reporter: ${rpt.reporter_name || 'Provided'} (${
+                            rpt.reporter_email || 'on file'
+                          })`
+                        : 'Reporter Identity Protected (Withheld by Guidance)'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* FILE FORMAL INCIDENT */}
+      {activeView === 'INCIDENT_FILE' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleFileFormal}
+            className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4"
+          >
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Incident Title *</label>
+              <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <ShieldAlert className="w-6 h-6 text-[var(--up-maroon)] shrink-0" />
+                <span>File Formal Disciplinary Incident</span>
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] mt-1 leading-relaxed">
+                Routed directly to the Grade Level Coordinator (GLC) for classification with a 30
+                working-day SLA.
+              </p>
+            </div>
+
+            <StudentDirectoryPicker
+              selectedId={incStudent?.id ?? null}
+              onSelect={setIncStudent}
+            />
+
+            <div>
+              <label
+                htmlFor="inc-title"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Incident Title *
+              </label>
               <input
+                id="inc-title"
                 type="text"
                 required
                 value={incTitle}
                 onChange={(e) => setIncTitle(e.target.value)}
-                placeholder="Brief formal summary"
-                className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
+                placeholder="Brief factual summary"
+                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                value={incType}
-                onChange={(e) => setIncType(e.target.value)}
-                className="text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label
+                  htmlFor="inc-type"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Incident Type
+                </label>
+                <select
+                  id="inc-type"
+                  value={incType}
+                  onChange={(e) => setIncType(e.target.value)}
+                  className="w-full min-h-[48px] text-base px-3 py-2.5 rounded-xl border-2 bg-white"
+                >
+                  <option value="BULLYING">Bullying</option>
+                  <option value="PHYSICAL_VIOLENCE">Physical Violence</option>
+                  <option value="WEAPON_THREAT">Weapon Threat</option>
+                  <option value="VERBAL_THREAT">Verbal Threat</option>
+                  <option value="ACADEMIC_DISHONESTY">Academic Dishonesty</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inc-severity"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Severity
+                </label>
+                <select
+                  id="inc-severity"
+                  value={incSeverity}
+                  onChange={(e) => setIncSeverity(e.target.value)}
+                  className="w-full min-h-[48px] text-base px-3 py-2.5 rounded-xl border-2 bg-white"
+                >
+                  <option value="MINOR_CONCERN">Minor Concern</option>
+                  <option value="MODERATE">Moderate</option>
+                  <option value="SEVERE">Severe</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inc-location"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Location
+                </label>
+                <input
+                  id="inc-location"
+                  type="text"
+                  value={incLocation}
+                  onChange={(e) => setIncLocation(e.target.value)}
+                  placeholder="Room / Area"
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="inc-desc"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
               >
-                <option value="BULLYING">Bullying</option>
-                <option value="PHYSICAL_VIOLENCE">Physical Violence</option>
-                <option value="WEAPON_THREAT">Weapon Threat</option>
-                <option value="VERBAL_THREAT">Verbal Threat</option>
-                <option value="ACADEMIC_DISHONESTY">Academic Dishonesty</option>
-                <option value="OTHER">Other</option>
-              </select>
-              <select
-                value={incSeverity}
-                onChange={(e) => setIncSeverity(e.target.value)}
-                className="text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
-              >
-                <option value="MINOR_CONCERN">Minor Concern</option>
-                <option value="MODERATE">Moderate</option>
-                <option value="SEVERE">Severe</option>
-              </select>
-              <input
-                type="text"
-                value={incLocation}
-                onChange={(e) => setIncLocation(e.target.value)}
-                placeholder="Location"
-                className="text-xs px-2.5 py-2 rounded-lg border border-slate-200"
+                Detailed Factual Report *
+              </label>
+              <textarea
+                id="inc-desc"
+                required
+                rows={4}
+                value={incDesc}
+                onChange={(e) => setIncDesc(e.target.value)}
+                placeholder="Detailed factual report of the incident..."
+                className="w-full min-h-[120px] text-base px-4 py-3 rounded-xl border-2 bg-white"
               />
             </div>
-            <textarea
-              required
-              rows={4}
-              value={incDesc}
-              onChange={(e) => setIncDesc(e.target.value)}
-              placeholder="Detailed factual report of the incident..."
-              className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200"
-            />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer">
+
+            <button
+              type="submit"
+              className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+            >
               Submit Formal Incident to GLC
             </button>
           </form>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-            <h3 className="text-sm font-bold text-slate-900">Formal Incidents Filed by You</h3>
-            <div className="space-y-3 max-h-[460px] overflow-y-auto">
-              {myIncidents.map((inc) => (
-                <div key={inc.id} className="rounded-xl border border-slate-200 p-3.5 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-slate-900">{inc.reference_code}</span>
-                    <span className="px-2 py-0.5 rounded-full bg-slate-100 font-semibold">{inc.status}</span>
-                  </div>
-                  <div className="font-bold text-slate-800">{inc.title}</div>
-                  <p className="text-slate-600">{inc.description}</p>
-                  <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1">
-                    <span>Student: {inc.student ? `${inc.student.first_name} ${inc.student.last_name}` : `#${inc.student_id}`}</span>
-                    <span className="tabular-nums">SLA: {inc.working_days_remaining} working days left</span>
-                  </div>
-                </div>
-              ))}
+          <div className="xl:col-span-6 duo-card p-6 sm:p-7 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Formal Incidents Filed by You
+              </h2>
+              <span className="px-3.5 py-1 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)] tabular-nums">
+                {myIncidents.length} filed
+              </span>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* Flagged GLC Queue */}
-      {tab === 'GLC' && user.is_glc && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">Grade Level Coordinator — Formal Incident Queue</h2>
-              <p className="text-xs text-slate-500">Co-GLC safeguard prevents filers from reviewing their own filed reports.</p>
-            </div>
-            <ClipboardCheck className="w-5 h-5 text-indigo-600" />
-          </div>
-
-          <div className="space-y-4">
-            {glcQueue.map((inc) => {
-              const awaiting = inc.status === 'FILED' || inc.status === 'GLC_REVIEW';
-              const isSelfFiled = inc.filed_by_id === user.id;
-              return (
-                <div key={inc.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-900">{inc.reference_code}</span>
-                      <span className="text-sm font-bold text-slate-900">{inc.title}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700">{inc.status}</span>
-                    </div>
-                    <span className={`text-xs font-semibold tabular-nums ${inc.is_overdue ? 'text-rose-600' : 'text-slate-600'}`}>
-                      {inc.working_days_remaining} working days SLA remaining
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-600">
-                    <strong>Student:</strong> {inc.student ? `${inc.student.first_name} ${inc.student.last_name} (G${inc.grade_level})` : `Grade ${inc.grade_level}`} ·{' '}
-                    <strong>Filed By:</strong> {inc.filed_by ? `${inc.filed_by.first_name} ${inc.filed_by.last_name}` : `#${inc.filed_by_id}`}
-                  </div>
-                  <p className="text-xs text-slate-700 bg-slate-50 p-3 rounded-lg">{inc.description}</p>
-
-                  {awaiting && (
-                    isSelfFiled ? (
-                      <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-                        Conflict-of-Interest Lock: You filed this incident—a co-GLC must classify it.
-                      </div>
-                    ) : (
-                      <div className="space-y-2 pt-2 border-t border-slate-100">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                          <input
-                            type="text"
-                            placeholder="GLC Conference Notes..."
-                            value={glcNotesMap[inc.id] || ''}
-                            onChange={(e) => setGlcNotesMap((p) => ({ ...p, [inc.id]: e.target.value }))}
-                            className="text-xs px-3 py-2 rounded-lg border border-slate-200"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Settlement / Restorative Details (if Minor)..."
-                            value={glcSettleMap[inc.id] || ''}
-                            onChange={(e) => setGlcSettleMap((p) => ({ ...p, [inc.id]: e.target.value }))}
-                            className="text-xs px-3 py-2 rounded-lg border border-slate-200"
-                          />
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleGLCClassify(inc.id, 'MINOR')}
-                            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            Classify MINOR &amp; Mark Settled
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleGLCClassify(inc.id, 'MAJOR')}
-                            className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            Classify MAJOR &rarr; Escalate to SWC
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Flagged SWC Evaluation Queue */}
-      {tab === 'SWC' && user.is_swc_member && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
-          <h2 className="text-sm font-bold text-slate-900">Student Welfare Committee (SWC) — Major Incident Evaluation</h2>
-          <div className="space-y-4">
-            {swcQueue.map((inc) => (
-              <div key={inc.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-bold">{inc.reference_code} · {inc.title}</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">{inc.status}</span>
-                </div>
-                <p className="text-xs text-slate-700">{inc.description}</p>
-                {inc.glc_notes && (
-                  <p className="text-xs bg-slate-50 p-2 rounded border border-slate-200">
-                    <strong>GLC Findings:</strong> {inc.glc_notes}
-                  </p>
-                )}
-                {inc.status === 'SWC_EVALUATION' && (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    <textarea
-                      rows={2}
-                      placeholder="Enter SWC panel findings and recommended disciplinary/restorative action..."
-                      value={swcRecMap[inc.id] || ''}
-                      onChange={(e) => setSwcRecMap((p) => ({ ...p, [inc.id]: e.target.value }))}
-                      className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleSWCEvaluate(inc.id)}
-                      className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Submit SWC Recommendation &rarr; Principal Review
-                    </button>
-                  </div>
-                )}
-                {inc.swc_recommendation && (
-                  <div className="text-xs text-indigo-800 bg-indigo-50 p-2 rounded">
-                    <strong>SWC Recommendation:</strong> {inc.swc_recommendation}
-                  </div>
-                )}
+            {myIncidents.length === 0 ? (
+              <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+                No formal incidents filed by your account yet.
               </div>
-            ))}
+            ) : (
+              <div className="space-y-4 max-h-[640px] overflow-y-auto pr-1">
+                {myIncidents.map((inc) => (
+                  <div
+                    key={inc.id}
+                    className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="px-3 py-1 rounded-xl bg-white border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                        {inc.reference_code}
+                      </span>
+                      <span
+                        className={`px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                          INCIDENT_STATUS_BADGE[inc.status] ||
+                          'bg-stone-100 text-stone-800 border-stone-300'
+                        }`}
+                      >
+                        {inc.status}
+                      </span>
+                    </div>
+                    <div className="text-lg font-extrabold text-[var(--ink)]">{inc.title}</div>
+                    <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                      {inc.description}
+                    </p>
+                    <div className="text-sm font-bold text-[var(--ink-muted)] flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+                      <span>
+                        Student:{' '}
+                        {inc.student
+                          ? `${inc.student.first_name} ${inc.student.last_name}`
+                          : `#${inc.student_id}`}
+                      </span>
+                      <span
+                        className={`tabular-nums ${
+                          inc.is_overdue ? 'text-[var(--up-maroon)]' : 'text-[var(--up-green)]'
+                        }`}
+                      >
+                        SLA: {inc.working_days_remaining} working days left
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+        </div>
+      )}
+
+      {/* GLC REVIEW QUEUE */}
+      {activeView === 'GLC' && canGLC && (
+        <div className="duo-card p-6 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Grade Level Coordinator — Formal Incident Queue
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] mt-0.5">
+                Co-GLC safeguard prevents filers from reviewing or classifying their own filed
+                reports.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] text-[13px] font-extrabold text-[var(--up-gold-ink)]">
+              <ClipboardCheck className="w-4 h-4" />
+              <span>{glcQueue.length} in queue</span>
+            </div>
+          </div>
+
+          {glcQueue.length === 0 ? (
+            <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+              No formal incidents currently assigned to the GLC review queue.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {glcQueue.map((inc) => {
+                const awaiting = inc.status === 'FILED' || inc.status === 'GLC_REVIEW';
+                const isSelfFiled = inc.filed_by_id === user.id;
+                return (
+                  <div
+                    key={inc.id}
+                    className="rounded-2xl border-2 border-[var(--border)] bg-white p-6 space-y-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="px-3 py-1 rounded-xl bg-[var(--canvas)] border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                          {inc.reference_code}
+                        </span>
+                        <h3 className="text-xl font-extrabold text-[var(--ink)]">{inc.title}</h3>
+                        <span
+                          className={`px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                            INCIDENT_STATUS_BADGE[inc.status] ||
+                            'bg-stone-100 text-stone-800 border-stone-300'
+                          }`}
+                        >
+                          {inc.status}
+                        </span>
+                      </div>
+                      <span
+                        className={`px-3 py-1 rounded-full text-[13px] font-extrabold tabular-nums border ${
+                          inc.is_overdue
+                            ? 'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]'
+                            : 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]'
+                        }`}
+                      >
+                        {inc.working_days_remaining} working days SLA remaining
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-5 space-y-2 text-[17px] text-[var(--ink)]">
+                      <div>
+                        <strong className="font-extrabold">Student:</strong>{' '}
+                        {inc.student
+                          ? `${inc.student.first_name} ${inc.student.last_name} (G${inc.grade_level})`
+                          : `Grade ${inc.grade_level}`}{' '}
+                        · <strong className="font-extrabold">Filed By:</strong>{' '}
+                        {inc.filed_by
+                          ? `${inc.filed_by.first_name} ${inc.filed_by.last_name}`
+                          : `#${inc.filed_by_id}`}
+                      </div>
+                      <p className="leading-relaxed">{inc.description}</p>
+                    </div>
+
+                    {awaiting &&
+                      (isSelfFiled ? (
+                        <div className="rounded-2xl bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] p-4 text-base font-bold text-[var(--up-gold-ink)]">
+                          Conflict-of-Interest Lock: You filed this incident—a co-GLC must classify
+                          it.
+                        </div>
+                      ) : (
+                        <div className="space-y-4 pt-3 border-t-2 border-[var(--border)]">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                              <label
+                                htmlFor={`glc-notes-${inc.id}`}
+                                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                              >
+                                GLC Conference Notes
+                              </label>
+                              <input
+                                id={`glc-notes-${inc.id}`}
+                                type="text"
+                                placeholder="GLC conference notes..."
+                                value={glcNotesMap[inc.id] || ''}
+                                onChange={(e) =>
+                                  setGlcNotesMap((p) => ({ ...p, [inc.id]: e.target.value }))
+                                }
+                                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor={`glc-settle-${inc.id}`}
+                                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                              >
+                                Settlement / Restorative Details (if Minor)
+                              </label>
+                              <input
+                                id={`glc-settle-${inc.id}`}
+                                type="text"
+                                placeholder="Restorative settlement details..."
+                                value={glcSettleMap[inc.id] || ''}
+                                onChange={(e) =>
+                                  setGlcSettleMap((p) => ({ ...p, [inc.id]: e.target.value }))
+                                }
+                                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-3">
+                            <button
+                              type="button"
+                              disabled={submittingId === inc.id}
+                              onClick={() => void handleGLCClassify(inc.id, 'MINOR')}
+                              className="duo-btn duo-btn-green min-h-[48px] px-5 py-2.5 text-base font-extrabold"
+                            >
+                              Classify MINOR &amp; Mark Settled
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submittingId === inc.id}
+                              onClick={() => void handleGLCClassify(inc.id, 'MAJOR')}
+                              className="duo-btn duo-btn-maroon min-h-[48px] px-5 py-2.5 text-base font-extrabold"
+                            >
+                              Classify MAJOR &rarr; Escalate to SWC
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+
+                    {!awaiting && inc.glc_notes && (
+                      <div className="rounded-2xl bg-[var(--up-green-soft)] border-2 border-[var(--up-green-border)] p-4 text-base text-[var(--up-green)]">
+                        <strong className="font-extrabold">GLC Classification ({inc.classification}):</strong>{' '}
+                        {inc.glc_notes}
+                        {inc.settlement_details ? ` · Settlement: ${inc.settlement_details}` : ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SWC EVALUATION QUEUE */}
+      {activeView === 'SWC' && canSWC && (
+        <div className="duo-card p-6 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Student Welfare Committee (SWC) — Major Incident Evaluation
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] mt-0.5">
+                Review GLC-escalated Major incidents and submit committee recommendations to the
+                Principal.
+              </p>
+            </div>
+            <span className="px-3.5 py-1.5 rounded-full bg-[var(--up-maroon-soft)] border-2 border-[var(--up-maroon-border)] text-[13px] font-extrabold text-[var(--up-maroon)] tabular-nums">
+              {swcQueue.length} in queue
+            </span>
+          </div>
+
+          {swcQueue.length === 0 ? (
+            <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+              No escalated Major incidents currently awaiting SWC evaluation.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {swcQueue.map((inc) => {
+                const isSelfFiled = inc.filed_by_id === user.id;
+                return (
+                  <div
+                    key={inc.id}
+                    className="rounded-2xl border-2 border-[var(--border)] bg-white p-6 space-y-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="px-3 py-1 rounded-xl bg-[var(--canvas)] border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                          {inc.reference_code}
+                        </span>
+                        <h3 className="text-xl font-extrabold text-[var(--ink)]">{inc.title}</h3>
+                      </div>
+                      <span
+                        className={`px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                          INCIDENT_STATUS_BADGE[inc.status] ||
+                          'bg-stone-100 text-stone-800 border-stone-300'
+                        }`}
+                      >
+                        {inc.status}
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-5 space-y-2.5 text-[17px] text-[var(--ink)]">
+                      <div>
+                        <strong className="font-extrabold">Subject Student:</strong>{' '}
+                        {inc.student
+                          ? `${inc.student.first_name} ${inc.student.last_name} (G${inc.grade_level})`
+                          : `Grade ${inc.grade_level}`}
+                      </div>
+                      <p className="leading-relaxed">{inc.description}</p>
+                      {inc.glc_notes && (
+                        <div className="rounded-xl bg-white border border-[var(--border)] p-3.5">
+                          <strong className="font-extrabold">GLC Findings:</strong> {inc.glc_notes}
+                        </div>
+                      )}
+                    </div>
+
+                    {inc.status === 'SWC_EVALUATION' &&
+                      (isSelfFiled ? (
+                        <div className="rounded-2xl bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] p-4 text-base font-bold text-[var(--up-gold-ink)]">
+                          Conflict-of-Interest Lock: You filed this incident—another SWC member must
+                          submit the panel evaluation.
+                        </div>
+                      ) : (
+                        <div className="space-y-3 pt-2 border-t-2 border-[var(--border)]">
+                          <label
+                            htmlFor={`swc-rec-${inc.id}`}
+                            className="block text-base font-bold text-[var(--ink)]"
+                          >
+                            SWC Panel Findings &amp; Recommended Action
+                          </label>
+                          <textarea
+                            id={`swc-rec-${inc.id}`}
+                            rows={3}
+                            placeholder="Enter SWC panel findings and recommended disciplinary/restorative action..."
+                            value={swcRecMap[inc.id] || ''}
+                            onChange={(e) =>
+                              setSwcRecMap((p) => ({ ...p, [inc.id]: e.target.value }))
+                            }
+                            className="w-full min-h-[96px] text-base px-4 py-3 rounded-xl border-2 bg-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={submittingId === inc.id}
+                            onClick={() => void handleSWCEvaluate(inc.id)}
+                            className="duo-btn duo-btn-maroon min-h-[48px] px-6 py-2.5 text-base font-extrabold"
+                          >
+                            Submit SWC Recommendation &rarr; Principal Review
+                          </button>
+                        </div>
+                      ))}
+
+                    {inc.swc_recommendation && (
+                      <div className="rounded-2xl bg-[var(--up-gold-soft)] border-2 border-[var(--up-gold)] p-4 text-base text-[var(--up-gold-ink)]">
+                        <strong className="font-extrabold">SWC Recommendation:</strong>{' '}
+                        {inc.swc_recommendation}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

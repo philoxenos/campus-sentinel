@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
-  BarChart3,
   BriefcaseMedical,
   CheckCircle2,
+  ClipboardList,
   Eye,
   FileClock,
-  Flag,
   Lock,
   Mail,
   MessageSquare,
   Plus,
+  Radar,
+  RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   X,
@@ -29,7 +30,8 @@ import type {
   VentThread,
 } from '../types';
 import { api } from '../services/api';
-import { ReportsPanel } from '../components/ReportsPanel';
+import { useSettings } from '../contexts/SettingsContext';
+import { hasModuleAccess } from '../config/modules';
 import { StudentDirectoryPicker } from '../components/StudentDirectoryPicker';
 
 interface CounselorPortalProps {
@@ -39,10 +41,53 @@ interface CounselorPortalProps {
   onError: (msg: string) => void;
 }
 
-type Tab = 'RISK' | 'VENT' | 'CONCERNS' | 'CASES' | 'INCIDENTS' | 'REPORTS' | 'AUDIT';
+type CounselorView = 'DASHBOARD' | 'VENT' | 'CONCERNS' | 'CASES' | 'INCIDENTS' | 'AUDIT';
 
-export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalProps) {
-  const [tab, setTab] = useState<Tab>('RISK');
+const MODULE_VIEW_MAP: Partial<Record<ModuleKey, CounselorView>> = {
+  counselor_dashboard: 'DASHBOARD',
+  counselor_vent: 'VENT',
+  counselor_concerns: 'CONCERNS',
+  counselor_cases: 'CASES',
+  counselor_incidents: 'INCIDENTS',
+  counselor_audit: 'AUDIT',
+};
+
+const TIER_CARD_STYLE: Record<string, string> = {
+  LOW: 'bg-[var(--up-green-soft)] border-[var(--up-green-border)] text-[var(--up-green)]',
+  MEDIUM: 'bg-[var(--up-gold-soft)] border-[var(--up-gold)] text-[var(--up-gold-ink)]',
+  HIGH: 'bg-orange-50 border-orange-300 text-orange-900',
+  CRITICAL: 'bg-[var(--up-maroon-soft)] border-[var(--up-maroon-border)] text-[var(--up-maroon)]',
+};
+
+const TIER_BADGE_STYLE: Record<string, string> = {
+  LOW: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
+  MEDIUM: 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]',
+  HIGH: 'bg-orange-50 text-orange-900 border-orange-300',
+  CRITICAL: 'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]',
+};
+
+const STAGE_BADGE_STYLE: Record<string, string> = {
+  INTAKE: 'bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border-[var(--up-gold)]',
+  ACTIVE_COUNSELING:
+    'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-[var(--up-maroon-border)]',
+  SWC_REFERRED: 'bg-orange-50 text-orange-900 border-orange-300',
+  MONITORING: 'bg-sky-50 text-sky-900 border-sky-300',
+  CLOSED: 'bg-[var(--up-green-soft)] text-[var(--up-green)] border-[var(--up-green-border)]',
+};
+
+export function CounselorPortal({
+  user,
+  activeModule = 'counselor_dashboard',
+  onSuccess,
+  onError,
+}: CounselorPortalProps) {
+  const { settings } = useSettings();
+  const schoolShort = settings.school_short_name || 'Campus';
+  const academicYear = settings.academic_year || '2026-2027';
+
+  const activeView: CounselorView = MODULE_VIEW_MAP[activeModule] || 'DASHBOARD';
+  const canInspect360 = hasModuleAccess(user, 'counselor_dashboard');
+
   const [students, setStudents] = useState<CounselorStudentSummary[]>([]);
   const [stats, setStats] = useState<{
     total_students: number;
@@ -59,11 +104,36 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
   const [profileModal, setProfileModal] = useState<{
     student: User;
     risk_evaluation: RiskEvaluation;
-    absences: Array<{ id: number; absence_date: string; reason: string; is_excused: boolean; flagged: boolean; reviewed_at?: string }>;
-    teacher_moods: Array<{ id: number; check_date: string; mood_selected: string; notes: string; flagged: boolean }>;
+    absences: Array<{
+      id: number;
+      absence_date: string;
+      reason: string;
+      is_excused: boolean;
+      flagged: boolean;
+      reviewed_at?: string;
+    }>;
+    teacher_moods: Array<{
+      id: number;
+      check_date: string;
+      mood_selected: string;
+      notes: string;
+      flagged: boolean;
+    }>;
     student_moods: Array<{ id: number; check_date: string; score: number; note: string }>;
-    observations: Array<{ id: number; observation_date: string; category: string; severity: string; details: string }>;
-    vent_entries: Array<{ id: number; content: string; source: string; flagged: boolean; created_at: string }>;
+    observations: Array<{
+      id: number;
+      observation_date: string;
+      category: string;
+      severity: string;
+      details: string;
+    }>;
+    vent_entries: Array<{
+      id: number;
+      content: string;
+      source: string;
+      flagged: boolean;
+      created_at: string;
+    }>;
     cases: CounselingCase[];
     formal_incidents: FormalIncident[];
   } | null>(null);
@@ -75,7 +145,9 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
   // Concerns Triage & External Intake
   const [concerns, setConcerns] = useState<ConcernReport[]>([]);
   const [teachers, setTeachers] = useState<User[]>([]);
-  const [concEditMap, setConcEditMap] = useState<Record<number, { status: string; gc_notes: string; teacher_id: string; disclose: boolean }>>({});
+  const [concEditMap, setConcEditMap] = useState<
+    Record<number, { status: string; gc_notes: string; teacher_id: string; disclose: boolean }>
+  >({});
   const [extStudent, setExtStudent] = useState<DirectoryStudent | null>(null);
   const [extName, setExtName] = useState('');
   const [extRel, setExtRel] = useState('Parent/Guardian');
@@ -98,35 +170,33 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
   // Formal Incidents (read-only) & Clinical Audit
   const [incidents, setIncidents] = useState<FormalIncident[]>([]);
   const [auditLogs, setAuditLogs] = useState<ClinicalAuditLog[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
 
-  const loadDashboard = useCallback(async () => {
+  const loadView = useCallback(async (view: CounselorView, quiet = false) => {
+    if (quiet) setRefreshing(true);
     try {
-      const res = await api.counselor.getDashboard();
-      setStudents(res.students || []);
-      setStats(res.stats);
-      setAlerts(res.alerts || []);
-    } catch (err) {
-      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading counselor dashboard.');
-    }
-  }, []);
-
-  const loadTab = useCallback(async (active: Tab) => {
-    try {
-      if (active === 'RISK') {
-        await loadDashboard();
-      } else if (active === 'VENT') {
+      if (view === 'DASHBOARD') {
+        const res = await api.counselor.getDashboard();
+        setStudents(res.students || []);
+        setStats(res.stats);
+        setAlerts(res.alerts || []);
+      } else if (view === 'VENT') {
         const res = await api.counselor.getVentInbox();
         setThreads(res.threads || []);
-      } else if (active === 'CONCERNS') {
+      } else if (view === 'CONCERNS') {
         const res = await api.counselor.getConcerns();
         const list = res.concerns || [];
         setConcerns(list);
         setTeachers(res.teachers || []);
-        const initMap: Record<number, { status: string; gc_notes: string; teacher_id: string; disclose: boolean }> = {};
+        const initMap: Record<
+          number,
+          { status: string; gc_notes: string; teacher_id: string; disclose: boolean }
+        > = {};
         for (const r of list) {
           initMap[r.id] = {
             status: r.status,
@@ -136,35 +206,41 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
           };
         }
         setConcEditMap(initMap);
-      } else if (active === 'CASES') {
+      } else if (view === 'CASES') {
         const res = await api.counselor.getCases();
         setCases(res.cases || []);
-      } else if (active === 'INCIDENTS') {
+      } else if (view === 'INCIDENTS') {
         const res = await api.counselor.getFormalIncidents();
         setIncidents(res.incidents || []);
-      } else if (active === 'AUDIT') {
+      } else if (view === 'AUDIT') {
         const res = await api.counselor.getAuditLogs();
         setAuditLogs(res.logs || []);
       }
     } catch (err) {
-      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading module data.');
+      onErrorRef.current(err instanceof Error ? err.message : 'Failed loading counselor data.');
+    } finally {
+      setRefreshing(false);
     }
-  }, [loadDashboard]);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void loadDashboard();
+      void loadView(activeView, false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadDashboard]);
+  }, [activeView, loadView]);
 
   useEffect(() => {
-    if (tab === 'RISK') return;
-    const timer = window.setTimeout(() => {
-      void loadTab(tab);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [tab, loadTab]);
+    if (!profileModal && !editingCase) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProfileModal(null);
+        setEditingCase(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [profileModal, editingCase]);
 
   const open360Profile = async (studentId: number) => {
     try {
@@ -180,7 +256,9 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       const res = await api.counselor.resolveFlags(studentId);
       onSuccess(`Student flags reviewed (Updated Tier: ${res.risk_evaluation.risk_level}).`);
       await open360Profile(studentId);
-      await loadDashboard();
+      if (activeView === 'DASHBOARD') {
+        await loadView('DASHBOARD', true);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed resolving flags.');
     }
@@ -190,8 +268,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
     try {
       await api.counselor.reviewVentEntry(entryId);
       onSuccess('Vent entry marked as reviewed.');
-      await loadTab('VENT');
-      await loadDashboard();
+      await loadView('VENT', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed marking vent entry.');
     }
@@ -204,7 +281,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       await api.counselor.replyVentThread(threadId, content);
       setReplyTextMap((p) => ({ ...p, [threadId]: '' }));
       onSuccess('Confidential counselor reply sent.');
-      await loadTab('VENT');
+      await loadView('VENT', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed sending reply.');
     }
@@ -228,7 +305,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       setExtContact('');
       setExtDetails('');
       onSuccess('External intake concern logged cleanly.');
-      await loadTab('CONCERNS');
+      await loadView('CONCERNS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed saving external concern.');
     }
@@ -250,7 +327,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
         disclose_reporter_identity: draft.disclose,
       });
       onSuccess(escalate ? 'Concern escalated to Advisory Teacher.' : 'Concern triage updated.');
-      await loadTab('CONCERNS');
+      await loadView('CONCERNS', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed updating concern.');
     }
@@ -274,7 +351,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       setCaseTitle('');
       setCaseNotes('');
       onSuccess('Counseling case created.');
-      await loadTab('CASES');
+      await loadView('CASES', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed creating case.');
     }
@@ -294,7 +371,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       });
       setEditingCase(updated);
       onSuccess('Counseling case updated cleanly.');
-      await loadTab('CASES');
+      await loadView('CASES', true);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed updating case.');
     }
@@ -310,7 +387,7 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       });
       setEncNotes('');
       onSuccess('Session encounter appended.');
-      await loadTab('CASES');
+      await loadView('CASES', true);
       if (editingCase && editingCase.id === caseId) {
         const res = await api.counselor.getCases();
         const fresh = (res.cases || []).find((c) => c.id === caseId) || null;
@@ -319,13 +396,6 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed adding encounter.');
     }
-  };
-
-  const tierStyle: Record<string, string> = {
-    LOW: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    MEDIUM: 'bg-amber-50 text-amber-800 border-amber-200',
-    HIGH: 'bg-orange-50 text-orange-800 border-orange-200',
-    CRITICAL: 'bg-rose-50 text-rose-700 border-rose-200',
   };
 
   const filteredStudents = students.filter((s) => {
@@ -341,152 +411,253 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
     return true;
   });
 
+  const scopeBadge =
+    user.assigned_grade_start && user.assigned_grade_end
+      ? `Grades ${user.assigned_grade_start}–${user.assigned_grade_end}`
+      : 'Campus Scope';
+
+  const headerMeta: Record<
+    CounselorView,
+    { title: string; subtitle: string; Icon: typeof Radar }
+  > = {
+    DASHBOARD: {
+      title: 'Risk Radar & 360° Student Profiles',
+      subtitle:
+        'Decision-support early warning matrix across attendance, mood flags, and confidential reflections.',
+      Icon: Radar,
+    },
+    VENT: {
+      title: 'Student Vent Inbox',
+      subtitle:
+        'Review flagged private vent entries and converted community wall notes, and respond 1-on-1.',
+      Icon: MessageSquare,
+    },
+    CONCERNS: {
+      title: 'Concerns Triage & External Intake',
+      subtitle:
+        'Triage peer, teacher, and external walk-in concerns while safeguarding confidential reporter records.',
+      Icon: ClipboardList,
+    },
+    CASES: {
+      title: 'Confidential Counseling Cases',
+      subtitle:
+        'Open, update, and document ongoing guidance cases and structured session encounters.',
+      Icon: BriefcaseMedical,
+    },
+    INCIDENTS: {
+      title: 'Formal Incidents Monitor',
+      subtitle:
+        'Read-only clinical visibility into formal disciplinary workflows for coordinated student care.',
+      Icon: ShieldAlert,
+    },
+    AUDIT: {
+      title: 'Clinical Access Audit Trail',
+      subtitle:
+        'Immutable record of counselor profile views, flag resolutions, escalations, and case updates.',
+      Icon: FileClock,
+    },
+  };
+
+  const meta = headerMeta[activeView];
+  const HeaderIcon = meta.Icon;
+
   return (
     <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 animate-fade-slide">
-      {/* Header */}
-      <div className="relative overflow-hidden rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-white via-indigo-50/60 to-violet-50/50 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-slate-900">Guidance Counselor Clinical Workspace</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-              {user.assigned_grade_start && user.assigned_grade_end
-                ? `Grades ${user.assigned_grade_start}–${user.assigned_grade_end}`
-                : 'Campus Scope'}
-            </span>
+      {/* Header Banner */}
+      <div className="duo-card overflow-hidden">
+        <div className="bg-gradient-to-r from-[var(--up-maroon-soft)] via-white to-[var(--up-gold-soft)] p-6 sm:p-7 flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-[var(--up-maroon)] border-2 border-[var(--up-maroon-lip)] flex items-center justify-center text-white shrink-0 shadow-xs">
+              <HeaderIcon className="w-7 h-7 text-[var(--up-gold)]" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl sm:text-[28px] font-extrabold text-[var(--ink)] tracking-tight leading-tight">
+                  {meta.title}
+                </h1>
+                <span className="inline-flex items-center px-3.5 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-2 border-[var(--up-maroon-border)]">
+                  {scopeBadge}
+                </span>
+              </div>
+              <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+                {meta.subtitle}
+              </p>
+              <p className="text-base font-bold text-[var(--ink)]">
+                {schoolShort} · {academicYear} · Decision-Support Only (Detect &amp; Flag)
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Decision-Support Only (Detect &amp; Flag) · Confidential Student Care &amp; Case Management
-          </p>
-        </div>
 
-        <nav className="flex flex-wrap gap-1.5">
-          {[
-            { id: 'RISK' as Tab, label: 'Risk Matrix', icon: Activity },
-            { id: 'VENT' as Tab, label: `Vent Inbox (${stats?.pending_vent_flags ?? 0})`, icon: MessageSquare },
-            { id: 'CONCERNS' as Tab, label: `Concerns (${stats?.open_concerns ?? 0})`, icon: Flag },
-            { id: 'CASES' as Tab, label: 'Cases', icon: BriefcaseMedical },
-            { id: 'INCIDENTS' as Tab, label: 'Formal Incidents Sync', icon: ShieldAlert },
-            { id: 'REPORTS' as Tab, label: '6 Reports & CSV', icon: BarChart3 },
-            { id: 'AUDIT' as Tab, label: 'Clinical Audit', icon: FileClock },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${tab === item.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+          <button
+            type="button"
+            onClick={() => void loadView(activeView, true)}
+            disabled={refreshing}
+            className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base shrink-0"
+          >
+            <RefreshCw className={`w-5 h-5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* RISK MATRIX TAB */}
-      {tab === 'RISK' && (
-        <div className="space-y-4">
+      {/* RISK RADAR & 360° PROFILES */}
+      {activeView === 'DASHBOARD' && (
+        <div className="space-y-6">
           {stats && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="bg-white rounded-xl border border-slate-200 p-4">
-                <div className="text-[11px] font-semibold text-slate-500 uppercase">Scoped Students</div>
-                <div className="text-2xl font-bold tabular-nums text-slate-900">{stats.total_students}</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div className="duo-card p-5 space-y-1.5 border-l-8 border-l-[var(--up-maroon)]">
+                <div className="text-[13px] font-extrabold uppercase tracking-wider text-[var(--ink-muted)]">
+                  Scoped Students
+                </div>
+                <div className="text-3xl font-black tabular-nums text-[var(--ink)]">
+                  {stats.total_students}
+                </div>
+                <div className="text-sm font-bold text-[var(--ink-muted)]">
+                  Open Concerns: {stats.open_concerns} · Vent Flags: {stats.pending_vent_flags}
+                </div>
               </div>
+
               {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((tier) => (
-                <div key={tier} className={`rounded-xl border p-4 ${tierStyle[tier]}`}>
-                  <div className="text-[11px] font-bold uppercase">{tier} TIER</div>
-                  <div className="text-2xl font-bold tabular-nums">{stats.tier_counts?.[tier] ?? 0}</div>
+                <div
+                  key={tier}
+                  className={`duo-card p-5 space-y-1.5 ${TIER_CARD_STYLE[tier]}`}
+                >
+                  <div className="text-[13px] font-extrabold uppercase tracking-wider">
+                    {tier} TIER
+                  </div>
+                  <div className="text-3xl font-black tabular-nums">
+                    {stats.tier_counts?.[tier] ?? 0}
+                  </div>
+                  <div className="text-sm font-bold opacity-85">Active cohort count</div>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-wrap">
+          <div className="duo-card p-6 sm:p-7 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 flex-wrap">
                 {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((t) => (
                   <button
                     key={t}
                     type="button"
+                    aria-pressed={tierFilter === t}
                     onClick={() => setTierFilter(t)}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${tierFilter === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'
-                      }`}
+                    className={`duo-btn min-h-[48px] px-4 py-2 text-base font-extrabold ${
+                      tierFilter === t ? 'duo-btn-maroon' : 'duo-btn-outline'
+                    }`}
                   >
                     {t}
                   </button>
                 ))}
               </div>
-              <input
-                type="text"
-                value={searchQ}
-                onChange={(e) => setSearchQ(e.target.value)}
-                placeholder="Filter by name, ID, or section..."
-                className="text-xs px-3 py-2 rounded-lg border border-slate-200 w-full sm:w-64"
-              />
+
+              <div className="relative w-full lg:w-80">
+                <Search className="w-5 h-5 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  aria-label="Filter students by name, ID, or section"
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                  placeholder="Filter by name, ID, or section..."
+                  className="w-full min-h-[48px] text-base pl-11 pr-4 py-2.5 rounded-xl border-2 bg-white"
+                />
+              </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="py-2 text-left">Student</th>
-                    <th className="py-2 text-left">Class</th>
-                    <th className="py-2 text-left">Tier / Score</th>
-                    <th className="py-2 text-center">Absences</th>
-                    <th className="py-2 text-center">Mood Flags</th>
-                    <th className="py-2 text-center">Vent Flags</th>
-                    <th className="py-2 text-right">360° Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredStudents.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5">
-                        <div className="font-bold text-slate-900">{s.first_name} {s.last_name}</div>
-                        <div className="text-[11px] font-mono text-slate-500">{s.student_id_number}</div>
-                      </td>
-                      <td className="py-2.5">Grade {s.grade_level} · {s.section_name}</td>
-                      <td className="py-2.5">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tierStyle[s.risk_level] || ''}`}>
-                          {s.risk_level} ({s.total_score})
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-center tabular-nums font-semibold">{s.unreviewed_absences}</td>
-                      <td className="py-2.5 text-center tabular-nums font-semibold">{s.unreviewed_moods}</td>
-                      <td className="py-2.5 text-center tabular-nums font-semibold">{s.flagged_vents}</td>
-                      <td className="py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void open360Profile(s.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> Inspect 360°
-                        </button>
-                      </td>
+            {filteredStudents.length === 0 ? (
+              <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+                No students match the selected tier or search filter.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border-2 border-[var(--border)]">
+                <table className="w-full text-base">
+                  <thead className="bg-[var(--canvas)] border-b-2 border-[var(--border)]">
+                    <tr>
+                      <th className="py-4 px-4 text-left">Student</th>
+                      <th className="py-4 px-4 text-left">Class</th>
+                      <th className="py-4 px-4 text-left">Tier / Score</th>
+                      <th className="py-4 px-4 text-center">Absences</th>
+                      <th className="py-4 px-4 text-center">Mood Flags</th>
+                      <th className="py-4 px-4 text-center">Vent Flags</th>
+                      <th className="py-4 px-4 text-right">360° Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {filteredStudents.map((s) => (
+                      <tr key={s.id} className="hover:bg-[var(--canvas)]/60">
+                        <td className="py-4 px-4">
+                          <div className="font-extrabold text-[var(--ink)]">
+                            {s.first_name} {s.last_name}
+                          </div>
+                          <div className="text-sm font-mono font-semibold text-[var(--ink-muted)]">
+                            {s.student_id_number}
+                          </div>
+                        </td>
+                        <td className="py-4 px-4 font-semibold text-[var(--ink)] whitespace-nowrap">
+                          Grade {s.grade_level} · {s.section_name}
+                        </td>
+                        <td className="py-4 px-4">
+                          <span
+                            className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-extrabold border tabular-nums ${
+                              TIER_BADGE_STYLE[s.risk_level] ||
+                              'bg-stone-100 text-stone-800 border-stone-300'
+                            }`}
+                          >
+                            {s.risk_level} ({s.total_score})
+                          </span>
+                        </td>
+                        <td className="py-4 px-4 text-center tabular-nums font-extrabold text-[var(--ink)]">
+                          {s.unreviewed_absences}
+                        </td>
+                        <td className="py-4 px-4 text-center tabular-nums font-extrabold text-[var(--ink)]">
+                          {s.unreviewed_moods}
+                        </td>
+                        <td className="py-4 px-4 text-center tabular-nums font-extrabold text-[var(--ink)]">
+                          {s.flagged_vents}
+                        </td>
+                        <td className="py-4 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void open360Profile(s.id)}
+                            className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-base font-extrabold"
+                          >
+                            <Eye className="w-5 h-5 text-[var(--up-maroon)]" />
+                            <span>Inspect 360°</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
-          {/* Dispatch Transparency Banner (Audit MED-02) */}
           {alerts.length > 0 && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
-              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <Mail className="w-4 h-4 text-amber-600" />
-                Recent Early Warning Alert Dispatches
-              </div>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {alerts.slice(0, 6).map((a, idx) => (
-                  <div key={idx} className="text-[11px] bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 flex flex-wrap justify-between gap-2">
-                    <span>
-                      <strong className="text-rose-700">[{a.risk_level}]</strong> {a.student_name} ({a.student_id}) &rarr; {a.recipient_email}
+            <div className="duo-card p-6 sm:p-7 space-y-4">
+              <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+                <Mail className="w-6 h-6 text-[var(--up-maroon)] shrink-0" />
+                <span>Recent Early Warning Alert Dispatches</span>
+              </h2>
+              <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                {alerts.slice(0, 8).map((a, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-base"
+                  >
+                    <div>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[13px] font-extrabold bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border border-[var(--up-maroon-border)] mr-2">
+                        {a.risk_level}
+                      </span>
+                      <span className="font-bold text-[var(--ink)]">
+                        {a.student_name} ({a.student_id})
+                      </span>{' '}
+                      <span className="text-[var(--ink-muted)]">&rarr; {a.recipient_email}</span>
+                    </div>
+                    <span className="font-mono text-sm font-bold text-[var(--ink-muted)]">
+                      Mode: {a.delivery_mode}
                     </span>
-                    <span className="font-mono text-slate-500">Mode: {a.delivery_mode}</span>
                   </div>
                 ))}
               </div>
@@ -495,57 +666,67 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
         </div>
       )}
 
-      {/* VENT INBOX & SILENTLY CONVERTED KUDOS */}
-      {tab === 'VENT' && (
-        <div className="space-y-4">
+      {/* STUDENT VENT INBOX */}
+      {activeView === 'VENT' && (
+        <div className="space-y-5">
           {threads.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">
+            <div className="duo-card p-10 text-center text-[17px] font-semibold text-[var(--ink-muted)]">
               No Vent Space threads in your assigned grade range yet.
             </div>
           ) : (
             threads.map((th) => (
-              <div key={th.id} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                  <div>
-                    <span className="text-sm font-bold text-slate-900">
-                      {th.student ? `${th.student.first_name} ${th.student.last_name}` : `Student #${th.student_id}`}
+              <div key={th.id} className="duo-card p-6 sm:p-7 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b-2 border-[var(--border)]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                      {th.student
+                        ? `${th.student.first_name} ${th.student.last_name}`
+                        : `Student #${th.student_id}`}
+                    </h2>
+                    <span className="px-3 py-1 rounded-full bg-[var(--canvas)] border border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)]">
+                      Comfort: {th.comfort_preference}
                     </span>
-                    <span className="ml-2 text-xs text-slate-500">
-                      Comfort Mode: <strong>{th.comfort_preference}</strong> · Status: {th.status}
+                    <span className="px-3 py-1 rounded-full bg-[var(--up-green-soft)] border border-[var(--up-green-border)] text-[13px] font-extrabold text-[var(--up-green)]">
+                      {th.status}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void open360Profile(th.student_id)}
-                    className="text-xs font-semibold text-indigo-700 hover:underline cursor-pointer"
-                  >
-                    Open 360° Clinical Profile
-                  </button>
+
+                  {canInspect360 && (
+                    <button
+                      type="button"
+                      onClick={() => void open360Profile(th.student_id)}
+                      className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-base font-extrabold"
+                    >
+                      <Eye className="w-5 h-5 text-[var(--up-maroon)]" />
+                      <span>Open 360° Clinical Profile</span>
+                    </button>
+                  )}
                 </div>
 
-                <div className="space-y-2 max-h-72 overflow-y-auto">
+                <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                   {(th.entries || []).map((entry) => (
                     <div
                       key={entry.id}
-                      className={`rounded-xl p-3 text-xs border ${entry.flagged
-                        ? 'bg-rose-50/70 border-rose-200'
-                        : entry.sender_id === user.id
-                          ? 'bg-emerald-50/70 border-emerald-200'
-                          : 'bg-slate-50 border-slate-200'
-                        }`}
+                      className={`rounded-2xl p-4 sm:p-5 border-2 space-y-2 ${
+                        entry.flagged
+                          ? 'bg-[var(--up-maroon-soft)] border-[var(--up-maroon-border)]'
+                          : entry.sender_id === user.id
+                          ? 'bg-[var(--up-green-soft)] border-[var(--up-green-border)]'
+                          : 'bg-[var(--canvas)] border-[var(--border)]'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-extrabold text-[var(--ink)]">
                             {entry.sender_id === user.id ? 'Guidance Counselor (You)' : 'Student'}
                           </span>
                           {entry.source === 'KUDOS_CONVERTED' && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                            <span className="px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-gold-soft)] text-[var(--up-gold-ink)] border border-[var(--up-gold)]">
                               Converted Kudos Post (Silent Moderation)
                             </span>
                           )}
                           {entry.flagged && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white">
+                            <span className="px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-maroon)] text-white">
                               Safety Flag ({entry.matched_emotion})
                             </span>
                           )}
@@ -554,31 +735,39 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
                           <button
                             type="button"
                             onClick={() => void handleReviewVentEntry(entry.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-white border border-rose-300 text-rose-700 font-semibold hover:bg-rose-50 cursor-pointer"
+                            className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-sm font-extrabold text-[var(--up-maroon)]"
                           >
-                            <CheckCircle2 className="w-3 h-3" /> Mark Reviewed
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Mark Reviewed</span>
                           </button>
                         )}
                       </div>
-                      <p className="text-slate-800 leading-relaxed">{entry.content}</p>
+                      <p className="text-[17px] text-[var(--ink)] leading-relaxed whitespace-pre-wrap">
+                        {entry.content}
+                      </p>
+                      <div className="text-sm font-semibold text-[var(--ink-muted)]">
+                        {new Date(entry.created_at).toLocaleString()}
+                      </div>
                     </div>
                   ))}
                 </div>
 
-                <div className="flex gap-2 pt-2">
+                <div className="flex flex-col sm:flex-row gap-3 pt-2">
                   <input
                     type="text"
+                    aria-label={`Supportive guidance reply for thread ${th.id}`}
                     value={replyTextMap[th.id] || ''}
                     onChange={(e) => setReplyTextMap((p) => ({ ...p, [th.id]: e.target.value }))}
                     placeholder="Send supportive guidance reply..."
-                    className="flex-1 text-xs px-3 py-2 rounded-lg border border-slate-200"
+                    className="flex-1 min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                   />
                   <button
                     type="button"
                     onClick={() => void handleReplyVent(th.id)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                    className="duo-btn duo-btn-green min-h-[48px] px-6 py-2.5 text-base font-extrabold shrink-0"
                   >
-                    <Send className="w-3.5 h-3.5" /> Reply
+                    <Send className="w-5 h-5" />
+                    <span>Reply</span>
                   </button>
                 </div>
               </div>
@@ -588,381 +777,736 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
       )}
 
       {/* CONCERNS TRIAGE & EXTERNAL INTAKE */}
-      {tab === 'CONCERNS' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form onSubmit={handleExternalConcern} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 h-fit shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <Plus className="w-4 h-4 text-indigo-600" />
-              External / Walk-In Concern Intake
+      {activeView === 'CONCERNS' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleExternalConcern}
+            className="xl:col-span-4 duo-card p-6 sm:p-7 space-y-4"
+          >
+            <h2 className="text-xl font-extrabold text-[var(--ink)] flex items-center gap-2.5">
+              <Plus className="w-6 h-6 text-[var(--up-maroon)] shrink-0" />
+              <span>External / Walk-In Concern Intake</span>
             </h2>
-            <p className="text-[11px] text-slate-500">
-              Record reports received from parents, alumni, guards, or walk-in guardians.
+            <p className="text-[17px] text-[var(--ink-muted)] leading-relaxed">
+              Record reports received from parents, alumni, security staff, or walk-in guardians.
             </p>
-            <StudentDirectoryPicker selectedId={extStudent?.id ?? null} onSelect={setExtStudent} label="Subject Student" />
-            <input
-              type="text"
-              required
-              value={extName}
-              onChange={(e) => setExtName(e.target.value)}
-              placeholder="Reporter Full Name *"
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200"
+
+            <StudentDirectoryPicker
+              selectedId={extStudent?.id ?? null}
+              onSelect={setExtStudent}
+              label="Subject Student"
             />
-            <div className="grid grid-cols-2 gap-2">
+
+            <div>
+              <label
+                htmlFor="ext-reporter-name"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Reporter Full Name *
+              </label>
               <input
+                id="ext-reporter-name"
                 type="text"
                 required
-                value={extRel}
-                onChange={(e) => setExtRel(e.target.value)}
-                placeholder="Relationship"
-                className="text-xs px-3 py-2 rounded-lg border border-slate-200"
-              />
-              <input
-                type="text"
-                value={extContact}
-                onChange={(e) => setExtContact(e.target.value)}
-                placeholder="Contact Phone/Email"
-                className="text-xs px-3 py-2 rounded-lg border border-slate-200"
+                value={extName}
+                onChange={(e) => setExtName(e.target.value)}
+                placeholder="Full name of reporter"
+                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
               />
             </div>
-            <select value={extCat} onChange={(e) => setExtCat(e.target.value)} className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white">
-              <option value="WELFARE">Student Welfare</option>
-              <option value="BULLYING">Bullying / Conflict</option>
-              <option value="ABSENTEEISM">Attendance / Home Issue</option>
-              <option value="SAFETY">Safety Threat</option>
-            </select>
-            <textarea
-              required
-              rows={3}
-              value={extDetails}
-              onChange={(e) => setExtDetails(e.target.value)}
-              placeholder="Details from walk-in / call..."
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200"
-            />
-            <button type="submit" className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="ext-reporter-rel"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Relationship *
+                </label>
+                <input
+                  id="ext-reporter-rel"
+                  type="text"
+                  required
+                  value={extRel}
+                  onChange={(e) => setExtRel(e.target.value)}
+                  placeholder="Relationship"
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="ext-reporter-contact"
+                  className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                >
+                  Contact Phone / Email
+                </label>
+                <input
+                  id="ext-reporter-contact"
+                  type="text"
+                  value={extContact}
+                  onChange={(e) => setExtContact(e.target.value)}
+                  placeholder="Contact info"
+                  className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ext-category"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Category
+              </label>
+              <select
+                id="ext-category"
+                value={extCat}
+                onChange={(e) => setExtCat(e.target.value)}
+                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+              >
+                <option value="WELFARE">Student Welfare</option>
+                <option value="BULLYING">Bullying / Conflict</option>
+                <option value="ABSENTEEISM">Attendance / Home Issue</option>
+                <option value="SAFETY">Safety Threat</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ext-details"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Intake Notes *
+              </label>
+              <textarea
+                id="ext-details"
+                required
+                rows={3}
+                value={extDetails}
+                onChange={(e) => setExtDetails(e.target.value)}
+                placeholder="Details from walk-in or phone call..."
+                className="w-full min-h-[108px] text-base px-4 py-3 rounded-xl border-2 bg-white"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+            >
               Log External Concern
             </button>
           </form>
 
-          <div className="lg:col-span-2 space-y-3">
-            {concerns.map((rpt) => {
-              const draft = concEditMap[rpt.id] || {
-                status: rpt.status,
-                gc_notes: rpt.gc_notes || '',
-                teacher_id: rpt.escalated_teacher_id ? String(rpt.escalated_teacher_id) : '',
-                disclose: Boolean(rpt.disclose_reporter_identity),
-              };
-              const reporterLabel = rpt.reporter?.reporter_user
-                ? `${rpt.reporter.reporter_user.first_name} ${rpt.reporter.reporter_user.last_name} (${rpt.reporter.reporter_user.email})`
-                : rpt.reporter?.external_reporter_name
+          <div className="xl:col-span-8 space-y-4">
+            {concerns.length === 0 ? (
+              <div className="duo-card p-10 text-center text-[17px] font-semibold text-[var(--ink-muted)]">
+                No concern reports currently in your triage queue.
+              </div>
+            ) : (
+              concerns.map((rpt) => {
+                const draft = concEditMap[rpt.id] || {
+                  status: rpt.status,
+                  gc_notes: rpt.gc_notes || '',
+                  teacher_id: rpt.escalated_teacher_id ? String(rpt.escalated_teacher_id) : '',
+                  disclose: Boolean(rpt.disclose_reporter_identity),
+                };
+                const reporterLabel = rpt.reporter?.reporter_user
+                  ? `${rpt.reporter.reporter_user.first_name} ${rpt.reporter.reporter_user.last_name} (${rpt.reporter.reporter_user.email})`
+                  : rpt.reporter?.external_reporter_name
                   ? `${rpt.reporter.external_reporter_name} (${rpt.reporter.external_reporter_relationship})`
                   : 'System On File';
 
-              return (
-                <div key={rpt.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs shadow-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold text-slate-900 mr-2">{rpt.tracking_code}</span>
-                      <span className="font-bold text-slate-900">{rpt.subject_student_name}</span>
-                      <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">{rpt.category}</span>
+                return (
+                  <div key={rpt.id} className="duo-card p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="px-3 py-1 rounded-xl bg-[var(--canvas)] border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                          {rpt.tracking_code}
+                        </span>
+                        <span className="text-lg font-extrabold text-[var(--ink)]">
+                          {rpt.subject_student_name}
+                        </span>
+                        <span className="px-3 py-1 rounded-full bg-[var(--up-gold-soft)] border border-[var(--up-gold)] text-[13px] font-extrabold text-[var(--up-gold-ink)]">
+                          {rpt.category}
+                        </span>
+                      </div>
+                      <span className="px-3 py-1 rounded-full bg-[var(--canvas)] border border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)]">
+                        {rpt.status}
+                      </span>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-slate-100 font-bold">{rpt.status}</span>
-                  </div>
-                  <div className="text-[11px] bg-slate-50 border border-slate-200 rounded p-2 text-slate-700">
-                    <strong>Isolated Reporter Record (Counselor-Only):</strong> {reporterLabel}
-                  </div>
-                  <p className="text-slate-700">{rpt.observation_details}</p>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-                    <select
-                      value={draft.status}
-                      onChange={(e) => setConcEditMap((p) => ({ ...p, [rpt.id]: { ...draft, status: e.target.value } }))}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    >
-                      <option value="SUBMITTED">Submitted</option>
-                      <option value="UNDER_REVIEW">Under Review</option>
-                      <option value="ESCALATED">Escalated</option>
-                      <option value="RESOLVED">Resolved</option>
-                      <option value="DISMISSED">Dismissed</option>
-                    </select>
-                    <select
-                      value={draft.teacher_id}
-                      onChange={(e) => setConcEditMap((p) => ({ ...p, [rpt.id]: { ...draft, teacher_id: e.target.value } }))}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
-                    >
-                      <option value="">Escalate to Advisory Teacher...</option>
-                      {teachers.map((t) => (
-                        <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>
-                      ))}
-                    </select>
-                    <label className="flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                    <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-4 text-base text-[var(--ink)]">
+                      <strong className="font-extrabold">
+                        Isolated Reporter Record (Counselor-Only):
+                      </strong>{' '}
+                      {reporterLabel}
+                    </div>
+
+                    <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                      {rpt.observation_details}
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t-2 border-[var(--border)]">
+                      <select
+                        aria-label={`Triage status for ${rpt.tracking_code}`}
+                        value={draft.status}
+                        onChange={(e) =>
+                          setConcEditMap((p) => ({
+                            ...p,
+                            [rpt.id]: { ...draft, status: e.target.value },
+                          }))
+                        }
+                        className="min-h-[48px] text-base px-3.5 py-2.5 rounded-xl border-2 bg-white"
+                      >
+                        <option value="SUBMITTED">Submitted</option>
+                        <option value="UNDER_REVIEW">Under Review</option>
+                        <option value="ESCALATED">Escalated</option>
+                        <option value="RESOLVED">Resolved</option>
+                        <option value="DISMISSED">Dismissed</option>
+                      </select>
+
+                      <select
+                        aria-label={`Escalation teacher for ${rpt.tracking_code}`}
+                        value={draft.teacher_id}
+                        onChange={(e) =>
+                          setConcEditMap((p) => ({
+                            ...p,
+                            [rpt.id]: { ...draft, teacher_id: e.target.value },
+                          }))
+                        }
+                        className="min-h-[48px] text-base px-3.5 py-2.5 rounded-xl border-2 bg-white"
+                      >
+                        <option value="">Escalate to Advisory Teacher...</option>
+                        {teachers.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.first_name} {t.last_name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <label className="min-h-[48px] flex items-center gap-2.5 px-3.5 py-2 rounded-xl border-2 border-[var(--border)] bg-[var(--canvas)] text-base font-bold text-[var(--ink)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draft.disclose}
+                          onChange={(e) =>
+                            setConcEditMap((p) => ({
+                              ...p,
+                              [rpt.id]: { ...draft, disclose: e.target.checked },
+                            }))
+                          }
+                          className="w-5 h-5 rounded accent-[var(--up-maroon)] shrink-0"
+                        />
+                        <span>Disclose Reporter Identity</span>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3">
                       <input
-                        type="checkbox"
-                        checked={draft.disclose}
-                        onChange={(e) => setConcEditMap((p) => ({ ...p, [rpt.id]: { ...draft, disclose: e.target.checked } }))}
+                        type="text"
+                        aria-label={`Guidance notes for ${rpt.tracking_code}`}
+                        value={draft.gc_notes}
+                        onChange={(e) =>
+                          setConcEditMap((p) => ({
+                            ...p,
+                            [rpt.id]: { ...draft, gc_notes: e.target.value },
+                          }))
+                        }
+                        placeholder="Guidance triage notes or teacher directive..."
+                        className="flex-1 min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                       />
-                      Disclose Reporter Identity (Consent)
-                    </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveConcernTriage(rpt.id, false)}
+                        className="duo-btn duo-btn-outline min-h-[48px] px-5 py-2.5 text-base font-extrabold shrink-0"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveConcernTriage(rpt.id, true)}
+                        className="duo-btn duo-btn-gold min-h-[48px] px-5 py-2.5 text-base font-extrabold shrink-0"
+                      >
+                        Escalate
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={draft.gc_notes}
-                      onChange={(e) => setConcEditMap((p) => ({ ...p, [rpt.id]: { ...draft, gc_notes: e.target.value } }))}
-                      placeholder="Guidance triage notes or teacher directive..."
-                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveConcernTriage(rpt.id, false)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold cursor-pointer"
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveConcernTriage(rpt.id, true)}
-                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
-                    >
-                      Escalate
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       )}
 
-      {/* COUNSELING CASES & ENCOUNTERS (Audit MED-01 Fixed!) */}
-      {tab === 'CASES' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form onSubmit={handleCreateCase} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 h-fit shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900">Open Confidential Counseling Case</h2>
-            <StudentDirectoryPicker selectedId={caseStudent?.id ?? null} onSelect={setCaseStudent} />
-            <input
-              type="text"
-              required
-              value={caseTitle}
-              onChange={(e) => setCaseTitle(e.target.value)}
-              placeholder="Case Title *"
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200"
+      {/* COUNSELING CASES & ENCOUNTERS */}
+      {activeView === 'CASES' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleCreateCase}
+            className="xl:col-span-4 duo-card p-6 sm:p-7 space-y-4"
+          >
+            <h2 className="text-xl font-extrabold text-[var(--ink)]">
+              Open Confidential Counseling Case
+            </h2>
+
+            <StudentDirectoryPicker
+              selectedId={caseStudent?.id ?? null}
+              onSelect={setCaseStudent}
             />
-            <select
-              value={caseStage}
-              onChange={(e) => setCaseStage(e.target.value)}
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white"
-            >
-              <option value="INTAKE">Intake</option>
-              <option value="ACTIVE_COUNSELING">Active Counseling</option>
-              <option value="SWC_REFERRED">SWC Referred</option>
-              <option value="MONITORING">Monitoring</option>
-              <option value="CLOSED">Closed</option>
-            </select>
-            <textarea
-              required
-              rows={4}
-              value={caseNotes}
-              onChange={(e) => setCaseNotes(e.target.value)}
-              placeholder="Confidential assessment and action plan..."
-              className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200"
-            />
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-              <input type="checkbox" checked={caseParentNotified} onChange={(e) => setCaseParentNotified(e.target.checked)} />
-              Parent / Guardian Notified
+
+            <div>
+              <label
+                htmlFor="new-case-title"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Case Title *
+              </label>
+              <input
+                id="new-case-title"
+                type="text"
+                required
+                value={caseTitle}
+                onChange={(e) => setCaseTitle(e.target.value)}
+                placeholder="Brief confidential case title"
+                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-case-stage"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Case Stage
+              </label>
+              <select
+                id="new-case-stage"
+                value={caseStage}
+                onChange={(e) => setCaseStage(e.target.value)}
+                className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
+              >
+                <option value="INTAKE">Intake</option>
+                <option value="ACTIVE_COUNSELING">Active Counseling</option>
+                <option value="SWC_REFERRED">SWC Referred</option>
+                <option value="MONITORING">Monitoring</option>
+                <option value="CLOSED">Closed</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-case-notes"
+                className="block text-base font-bold text-[var(--ink)] mb-1.5"
+              >
+                Confidential Assessment &amp; Action Plan *
+              </label>
+              <textarea
+                id="new-case-notes"
+                required
+                rows={4}
+                value={caseNotes}
+                onChange={(e) => setCaseNotes(e.target.value)}
+                placeholder="Confidential assessment and action plan..."
+                className="w-full min-h-[120px] text-base px-4 py-3 rounded-xl border-2 bg-white"
+              />
+            </div>
+
+            <label className="min-h-[48px] flex items-center gap-3 px-4 py-2.5 rounded-xl border-2 border-[var(--border)] bg-[var(--canvas)] text-base font-bold text-[var(--ink)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={caseParentNotified}
+                onChange={(e) => setCaseParentNotified(e.target.checked)}
+                className="w-5 h-5 rounded accent-[var(--up-green)] shrink-0"
+              />
+              <span>Parent / Guardian Notified</span>
             </label>
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+
+            <button
+              type="submit"
+              className="duo-btn duo-btn-maroon w-full min-h-[52px] px-6 py-3 text-base font-extrabold"
+            >
               Create Counseling Case
             </button>
           </form>
 
-          <div className="lg:col-span-2 space-y-3">
-            {cases.map((cs) => (
-              <div key={cs.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs shadow-xs">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-bold text-slate-900 text-sm">{cs.case_title}</span>
-                    <span className="ml-2 text-slate-500">
-                      Student: {cs.student ? `${cs.student.first_name} ${cs.student.last_name}` : `#${cs.student_id}`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">{cs.stage}</span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingCase(cs)}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold cursor-pointer"
-                    >
-                      Edit Case &amp; Sessions ({cs.encounters?.length || 0})
-                    </button>
-                  </div>
-                </div>
-                <p className="text-slate-700 bg-slate-50 rounded-lg p-2.5">{cs.confidential_notes}</p>
+          <div className="xl:col-span-8 space-y-4">
+            {cases.length === 0 ? (
+              <div className="duo-card p-10 text-center text-[17px] font-semibold text-[var(--ink-muted)]">
+                No counseling cases created in your assigned scope yet.
               </div>
-            ))}
+            ) : (
+              cases.map((cs) => (
+                <div key={cs.id} className="duo-card p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <h3 className="text-xl font-extrabold text-[var(--ink)]">{cs.case_title}</h3>
+                      <p className="text-base font-semibold text-[var(--ink-muted)]">
+                        Student:{' '}
+                        {cs.student
+                          ? `${cs.student.first_name} ${cs.student.last_name}`
+                          : `#${cs.student_id}`}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span
+                        className={`px-3 py-1 rounded-full text-[13px] font-extrabold border ${
+                          STAGE_BADGE_STYLE[cs.stage] ||
+                          'bg-stone-100 text-stone-800 border-stone-300'
+                        }`}
+                      >
+                        {cs.stage}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCase(cs)}
+                        className="duo-btn duo-btn-outline min-h-[48px] px-4 py-2 text-base font-extrabold"
+                      >
+                        Edit Case &amp; Sessions ({cs.encounters?.length || 0})
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[17px] text-[var(--ink)] bg-[var(--canvas)] border-2 border-[var(--border)] rounded-2xl p-4 leading-relaxed">
+                    {cs.confidential_notes}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
 
       {/* FORMAL INCIDENTS SYNC */}
-      {tab === 'INCIDENTS' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900">Formal Disciplinary Incidents Sync (Read-Only Coordination)</h2>
-            <Lock className="w-4 h-4 text-slate-400" />
+      {activeView === 'INCIDENTS' && (
+        <div className="duo-card p-6 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Formal Disciplinary Incidents Sync (Read-Only Coordination)
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] mt-0.5">
+                Track formal incidents across GLC, SWC, and Principal stages to coordinate student
+                wellness care.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--canvas)] border-2 border-[var(--border)] text-[13px] font-extrabold text-[var(--ink)]">
+              <Lock className="w-4 h-4 text-[var(--up-maroon)]" />
+              Read-Only Sync ({incidents.length})
+            </span>
           </div>
-          <div className="space-y-2.5">
-            {incidents.map((inc) => (
-              <div key={inc.id} className="rounded-xl border border-slate-200 p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <span className="font-mono font-bold mr-2">{inc.reference_code}</span>
-                  <span className="font-bold text-slate-900">{inc.title}</span>
-                  <span className="ml-2 text-slate-500">
-                    ({inc.student ? `${inc.student.first_name} ${inc.student.last_name}` : `G${inc.grade_level}`})
-                  </span>
-                  <p className="text-slate-600 mt-1">{inc.description}</p>
+
+          {incidents.length === 0 ? (
+            <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+              No formal incidents recorded within your assigned scope.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {incidents.map((inc) => (
+                <div
+                  key={inc.id}
+                  className="rounded-2xl border-2 border-[var(--border)] bg-white p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="px-3 py-1 rounded-xl bg-[var(--canvas)] border border-[var(--border)] font-mono text-base font-extrabold text-[var(--ink)]">
+                        {inc.reference_code}
+                      </span>
+                      <span className="text-xl font-extrabold text-[var(--ink)]">{inc.title}</span>
+                      <span className="text-base font-semibold text-[var(--ink-muted)]">
+                        (
+                        {inc.student
+                          ? `${inc.student.first_name} ${inc.student.last_name}`
+                          : `Grade ${inc.grade_level}`}
+                        )
+                      </span>
+                    </div>
+                    <p className="text-[17px] text-[var(--ink)] leading-relaxed">
+                      {inc.description}
+                    </p>
+                  </div>
+                  <div className="shrink-0 flex flex-col items-start lg:items-end gap-2">
+                    <span className="px-3.5 py-1 rounded-full bg-[var(--up-gold-soft)] border border-[var(--up-gold)] text-[var(--up-gold-ink)] text-[13px] font-extrabold">
+                      {inc.status}
+                    </span>
+                    <span
+                      className={`text-sm font-extrabold tabular-nums ${
+                        inc.is_overdue ? 'text-[var(--up-maroon)]' : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {inc.working_days_remaining} working days SLA
+                    </span>
+                  </div>
                 </div>
-                <div className="shrink-0 text-right space-y-1">
-                  <div className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">{inc.status}</div>
-                  <div className="text-[11px] text-slate-500 tabular-nums">{inc.working_days_remaining} working days SLA</div>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* REPORTS */}
-      {tab === 'REPORTS' && <ReportsPanel onError={onError} />}
-
       {/* CLINICAL AUDIT LOG */}
-      {tab === 'AUDIT' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm animate-fade-slide">
-          <div className="flex items-center justify-between">
+      {activeView === 'AUDIT' && (
+        <div className="duo-card p-6 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Clinical Accountability &amp; Case Handoff Trail (PMP 6.10)</h2>
-              <p className="text-xs text-slate-500">Immutable record of counselor case reviews, escalations, and yearly transitions.</p>
+              <h2 className="text-xl font-extrabold text-[var(--ink)]">
+                Clinical Accountability &amp; Case Handoff Trail
+              </h2>
+              <p className="text-[17px] text-[var(--ink-muted)] mt-0.5">
+                Immutable record of counselor case reviews, escalations, and yearly cohort
+                transitions.
+              </p>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold tabular-nums">
+            <span className="px-3.5 py-1.5 rounded-full bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border-2 border-[var(--up-maroon-border)] text-[13px] font-extrabold tabular-nums">
               {auditLogs.length} entries
             </span>
           </div>
-          <div className="overflow-x-auto max-h-[540px] rounded-xl border border-slate-200">
-            <table className="w-full text-xs border-collapse">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
-                <tr>
-                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Timestamp</th>
-                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Actor</th>
-                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Action</th>
-                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px] whitespace-nowrap">Resource</th>
-                  <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-[11px]">Metadata / Context</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {auditLogs.map((l) => (
-                  <tr key={l.id} className="hover:bg-indigo-50/30 transition-colors">
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {new Date(l.created_at).toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">{l.actor_email}</td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        {l.action_type}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-700 whitespace-nowrap">{l.target_resource}</td>
-                    <td className="px-4 py-3">
-                      <code className="inline-block max-w-md break-all font-mono text-[11px] text-slate-600 bg-slate-100/80 px-2 py-1 rounded-md">
-                        {l.metadata || '—'}
-                      </code>
-                    </td>
+
+          {auditLogs.length === 0 ? (
+            <div className="rounded-2xl bg-[var(--canvas)] border-2 border-[var(--border)] p-8 text-center text-[17px] text-[var(--ink-muted)]">
+              No clinical access audit entries recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-[600px] rounded-2xl border-2 border-[var(--border)]">
+              <table className="w-full text-base border-collapse">
+                <thead className="bg-[var(--canvas)] border-b-2 border-[var(--border)] sticky top-0">
+                  <tr>
+                    <th className="px-4 py-4 text-left whitespace-nowrap">Timestamp</th>
+                    <th className="px-4 py-4 text-left whitespace-nowrap">Actor</th>
+                    <th className="px-4 py-4 text-left whitespace-nowrap">Action</th>
+                    <th className="px-4 py-4 text-left whitespace-nowrap">Resource</th>
+                    <th className="px-4 py-4 text-left">Metadata / Context</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {auditLogs.map((l) => (
+                    <tr key={l.id} className="hover:bg-[var(--canvas)]/60 transition-colors">
+                      <td className="px-4 py-4 font-mono text-sm font-semibold text-[var(--ink-muted)] whitespace-nowrap">
+                        {new Date(l.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-4 font-bold text-[var(--ink)] whitespace-nowrap">
+                        {l.actor_email}
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap">
+                        <span className="px-3 py-1 rounded-full text-[13px] font-extrabold bg-[var(--up-maroon-soft)] text-[var(--up-maroon)] border border-[var(--up-maroon-border)]">
+                          {l.action_type}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 font-semibold text-[var(--ink)] whitespace-nowrap">
+                        {l.target_resource}
+                      </td>
+                      <td className="px-4 py-4">
+                        <code className="inline-block max-w-md break-all font-mono text-sm text-[var(--ink)] bg-[var(--canvas)] border border-[var(--border)] px-3 py-1.5 rounded-xl">
+                          {l.metadata || '—'}
+                        </code>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
       {/* 360 STUDENT CLINICAL MODAL */}
       {profileModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-bold">
-                  360° Clinical Profile: {profileModal.student.first_name} {profileModal.student.last_name}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-xs p-4"
+          onClick={() => setProfileModal(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-360-title"
+            className="duo-card w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-duo-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 bg-[var(--up-maroon)] text-white border-b-4 border-[var(--up-maroon-lip)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h2 id="profile-360-title" className="text-2xl font-extrabold leading-tight">
+                  360° Clinical Profile: {profileModal.student.first_name}{' '}
+                  {profileModal.student.last_name}
                 </h2>
-                <p className="text-xs text-slate-300">
-                  {profileModal.student.student_profile?.student_id_number} · Tier:{' '}
-                  <strong>{profileModal.risk_evaluation?.risk_level}</strong> (Score {profileModal.risk_evaluation?.total_score})
+                <p className="text-base text-rose-100 mt-1">
+                  {profileModal.student.student_profile?.student_id_number || 'ID Unassigned'} ·
+                  Tier:{' '}
+                  <strong className="text-[var(--up-gold)]">
+                    {profileModal.risk_evaluation?.risk_level || 'LOW'}
+                  </strong>{' '}
+                  (Score {profileModal.risk_evaluation?.total_score ?? 0})
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => void handleResolveFlags(profileModal.student.id)}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  className="duo-btn duo-btn-green min-h-[48px] px-4 py-2 text-base font-extrabold"
                 >
                   Resolve All Pending Flags
                 </button>
                 <button
                   type="button"
                   onClick={() => setProfileModal(null)}
-                  className="p-1.5 rounded-lg text-slate-300 hover:text-white cursor-pointer"
+                  aria-label="Close 360 clinical profile modal"
+                  className="min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center text-rose-100 hover:text-white hover:bg-white/15 cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-6 h-6" />
                 </button>
               </div>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-5 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-xl border border-slate-200 p-4 space-y-2">
-                  <div className="font-bold text-slate-900">Unexcused &amp; Logged Absences ({profileModal.absences.length})</div>
-                  <div className="max-h-36 overflow-y-auto space-y-1">
-                    {profileModal.absences.map((a) => (
-                      <div key={a.id} className="flex justify-between bg-slate-50 px-2 py-1 rounded">
-                        <span>{a.absence_date} · {a.reason || 'Unexcused'}</span>
-                        <span className={a.flagged && !a.reviewed_at ? 'text-rose-600 font-bold' : 'text-slate-400'}>
-                          {a.reviewed_at ? 'Reviewed' : a.flagged ? 'Flagged' : 'Logged'}
+            <div className="p-6 sm:p-7 overflow-y-auto space-y-5 text-base">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-5 space-y-3">
+                  <div className="text-lg font-extrabold text-[var(--ink)]">
+                    Unexcused &amp; Logged Absences ({profileModal.absences.length})
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                    {profileModal.absences.length === 0 ? (
+                      <p className="text-base text-[var(--ink-muted)]">No absences recorded.</p>
+                    ) : (
+                      profileModal.absences.map((a) => (
+                        <div
+                          key={a.id}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[var(--border)] px-3.5 py-2.5 rounded-xl"
+                        >
+                          <span className="font-medium text-[var(--ink)]">
+                            {a.absence_date} · {a.reason || 'Unexcused'}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[13px] font-extrabold ${
+                              a.flagged && !a.reviewed_at
+                                ? 'bg-[var(--up-maroon-soft)] text-[var(--up-maroon)]'
+                                : 'bg-[var(--canvas)] text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {a.reviewed_at ? 'Reviewed' : a.flagged ? 'Flagged' : 'Logged'}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-5 space-y-3">
+                  <div className="text-lg font-extrabold text-[var(--ink)]">
+                    Teacher Mood Flags ({profileModal.teacher_moods.length})
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                    {profileModal.teacher_moods.length === 0 ? (
+                      <p className="text-base text-[var(--ink-muted)]">
+                        No teacher mood flags logged.
+                      </p>
+                    ) : (
+                      profileModal.teacher_moods.map((m) => (
+                        <div
+                          key={m.id}
+                          className="bg-white border border-[var(--border)] px-3.5 py-2.5 rounded-xl"
+                        >
+                          <strong className="font-extrabold">
+                            {m.check_date} · {m.mood_selected}
+                          </strong>{' '}
+                          — {m.notes || 'No extra note'}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-5 space-y-3">
+                <div className="text-lg font-extrabold text-[var(--ink)]">
+                  Vent Entries &amp; Converted Kudos ({profileModal.vent_entries.length})
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                  {profileModal.vent_entries.length === 0 ? (
+                    <p className="text-base text-[var(--ink-muted)]">No vent entries yet.</p>
+                  ) : (
+                    profileModal.vent_entries.map((v) => (
+                      <div
+                        key={v.id}
+                        className={`p-3.5 rounded-xl border-2 text-[17px] leading-relaxed ${
+                          v.flagged
+                            ? 'bg-[var(--up-maroon-soft)] border-[var(--up-maroon-border)]'
+                            : 'bg-white border-[var(--border)]'
+                        }`}
+                      >
+                        <span className="px-2.5 py-0.5 rounded-full bg-[var(--canvas)] border border-[var(--border)] text-[13px] font-extrabold uppercase mr-2">
+                          {v.source}
                         </span>
+                        {v.content}
                       </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 p-4 space-y-2">
-                  <div className="font-bold text-slate-900">Teacher Mood Flags ({profileModal.teacher_moods.length})</div>
-                  <div className="max-h-36 overflow-y-auto space-y-1">
-                    {profileModal.teacher_moods.map((m) => (
-                      <div key={m.id} className="bg-slate-50 px-2 py-1 rounded">
-                        <strong>{m.check_date} · {m.mood_selected}</strong> — {m.notes}
-                      </div>
-                    ))}
-                  </div>
+                    ))
+                  )}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 p-4 space-y-2">
-                <div className="font-bold text-slate-900">Vent Entries &amp; Converted Kudos ({profileModal.vent_entries.length})</div>
-                <div className="max-h-40 overflow-y-auto space-y-1.5">
-                  {profileModal.vent_entries.map((v) => (
-                    <div key={v.id} className={`p-2 rounded border ${v.flagged ? 'bg-rose-50 border-rose-200' : 'bg-slate-50 border-slate-200'}`}>
-                      <span className="font-semibold text-[10px] uppercase mr-2">[{v.source}]</span>
-                      {v.content}
-                    </div>
-                  ))}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-5 space-y-3">
+                  <div className="text-lg font-extrabold text-[var(--ink)]">
+                    Behavioral Observations ({profileModal.observations.length})
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                    {profileModal.observations.length === 0 ? (
+                      <p className="text-base text-[var(--ink-muted)]">
+                        No behavioral observations recorded.
+                      </p>
+                    ) : (
+                      profileModal.observations.map((o) => (
+                        <div
+                          key={o.id}
+                          className="bg-white border border-[var(--border)] p-3 rounded-xl"
+                        >
+                          <strong className="font-extrabold">
+                            {o.observation_date} · {o.category} ({o.severity}):
+                          </strong>{' '}
+                          {o.details}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="rounded-xl border border-slate-200 p-4 space-y-2">
-                <div className="font-bold text-slate-900">Behavioral Observations ({profileModal.observations.length})</div>
-                <div className="max-h-36 overflow-y-auto space-y-1.5">
-                  {profileModal.observations.map((o) => (
-                    <div key={o.id} className="bg-slate-50 p-2 rounded">
-                      <strong>{o.observation_date} · {o.category} ({o.severity}):</strong> {o.details}
-                    </div>
-                  ))}
+                <div className="rounded-2xl border-2 border-[var(--border)] bg-[var(--canvas)]/60 p-5 space-y-3">
+                  <div className="text-lg font-extrabold text-[var(--ink)]">
+                    Self-Mood Check-Ins ({profileModal.student_moods.length}) · Cases (
+                    {profileModal.cases.length}) · Incidents (
+                    {profileModal.formal_incidents.length})
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                    {profileModal.student_moods.slice(0, 5).map((sm) => (
+                      <div
+                        key={`sm-${sm.id}`}
+                        className="bg-white border border-[var(--border)] px-3.5 py-2 rounded-xl flex justify-between"
+                      >
+                        <span>
+                          {sm.check_date} · {sm.note || 'Mood check-in'}
+                        </span>
+                        <strong className="tabular-nums">{sm.score}/5</strong>
+                      </div>
+                    ))}
+                    {profileModal.cases.map((cs) => (
+                      <div
+                        key={`cs-${cs.id}`}
+                        className="bg-[var(--up-gold-soft)] border border-[var(--up-gold)] px-3.5 py-2 rounded-xl"
+                      >
+                        <strong>Case:</strong> {cs.case_title} ({cs.stage})
+                      </div>
+                    ))}
+                    {profileModal.formal_incidents.map((inc) => (
+                      <div
+                        key={`inc-${inc.id}`}
+                        className="bg-[var(--up-maroon-soft)] border border-[var(--up-maroon-border)] px-3.5 py-2 rounded-xl"
+                      >
+                        <strong>{inc.reference_code}:</strong> {inc.title} ({inc.status})
+                      </div>
+                    ))}
+                    {profileModal.student_moods.length === 0 &&
+                      profileModal.cases.length === 0 &&
+                      profileModal.formal_incidents.length === 0 && (
+                        <p className="text-base text-[var(--ink-muted)]">
+                          No self-moods, cases, or formal incidents recorded.
+                        </p>
+                      )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -972,32 +1516,69 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
 
       {/* EDIT CASE & ENCOUNTERS MODAL */}
       {editingCase && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="w-full max-w-2xl max-h-[90vh] rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-            <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Update Case &amp; Log Encounters</h2>
-              <button type="button" onClick={() => setEditingCase(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                <X className="w-4 h-4" />
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-xs p-4"
+          onClick={() => setEditingCase(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-case-title"
+            className="duo-card w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-duo-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 bg-[var(--up-maroon)] text-white border-b-4 border-[var(--up-maroon-lip)] flex items-center justify-between gap-4">
+              <h2 id="edit-case-title" className="text-2xl font-extrabold leading-tight">
+                Update Case &amp; Log Encounters
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingCase(null)}
+                aria-label="Close counseling case modal"
+                className="min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center text-rose-100 hover:text-white hover:bg-white/15 cursor-pointer"
+              >
+                <X className="w-6 h-6" />
               </button>
             </div>
-            <div className="p-6 overflow-y-auto space-y-5 text-xs">
-              <form onSubmit={handleSaveCaseEdit} className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+
+            <div className="p-6 sm:p-7 overflow-y-auto space-y-6 text-base">
+              <form onSubmit={handleSaveCaseEdit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-semibold mb-1">Case Title</label>
+                    <label
+                      htmlFor="edit-case-title-input"
+                      className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                    >
+                      Case Title
+                    </label>
                     <input
+                      id="edit-case-title-input"
                       type="text"
                       value={editingCase.case_title}
-                      onChange={(e) => setEditingCase({ ...editingCase, case_title: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                      onChange={(e) =>
+                        setEditingCase({ ...editingCase, case_title: e.target.value })
+                      }
+                      className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                     />
                   </div>
+
                   <div>
-                    <label className="block font-semibold mb-1">Stage</label>
+                    <label
+                      htmlFor="edit-case-stage-select"
+                      className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                    >
+                      Stage
+                    </label>
                     <select
+                      id="edit-case-stage-select"
                       value={editingCase.stage}
-                      onChange={(e) => setEditingCase({ ...editingCase, stage: e.target.value as CounselingCase['stage'] })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                      onChange={(e) =>
+                        setEditingCase({
+                          ...editingCase,
+                          stage: e.target.value as CounselingCase['stage'],
+                        })
+                      }
+                      className="w-full min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                     >
                       <option value="INTAKE">Intake</option>
                       <option value="ACTIVE_COUNSELING">Active Counseling</option>
@@ -1007,32 +1588,55 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
                     </select>
                   </div>
                 </div>
+
                 <div>
-                  <label className="block font-semibold mb-1">Confidential Counselor Notes</label>
+                  <label
+                    htmlFor="edit-case-notes-input"
+                    className="block text-base font-bold text-[var(--ink)] mb-1.5"
+                  >
+                    Confidential Counselor Notes
+                  </label>
                   <textarea
+                    id="edit-case-notes-input"
                     rows={3}
                     value={editingCase.confidential_notes}
-                    onChange={(e) => setEditingCase({ ...editingCase, confidential_notes: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200"
+                    onChange={(e) =>
+                      setEditingCase({ ...editingCase, confidential_notes: e.target.value })
+                    }
+                    className="w-full min-h-[108px] text-base px-4 py-3 rounded-xl border-2 bg-white"
                   />
                 </div>
-                <label className="flex items-center gap-2 font-medium cursor-pointer">
+
+                <label className="min-h-[48px] flex items-center gap-3 px-4 py-2.5 rounded-xl border-2 border-[var(--border)] bg-[var(--canvas)] font-bold text-[var(--ink)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={editingCase.parent_notified}
-                    onChange={(e) => setEditingCase({ ...editingCase, parent_notified: e.target.checked })}
+                    onChange={(e) =>
+                      setEditingCase({ ...editingCase, parent_notified: e.target.checked })
+                    }
+                    className="w-5 h-5 rounded accent-[var(--up-green)] shrink-0"
                   />
-                  Parent / Guardian Conference Notified
+                  <span>Parent / Guardian Conference Notified</span>
                 </label>
-                <button type="submit" className="px-4 py-2 rounded-lg bg-slate-900 text-white font-semibold cursor-pointer">
+
+                <button
+                  type="submit"
+                  className="duo-btn duo-btn-green min-h-[48px] px-6 py-2.5 text-base font-extrabold"
+                >
                   Save Case Updates
                 </button>
               </form>
 
-              <div className="pt-4 border-t border-slate-200 space-y-3">
-                <h3 className="font-bold text-slate-900">Case Encounters</h3>
-                <div className="flex gap-2">
-                  <select value={encMode} onChange={(e) => setEncMode(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">
+              <div className="pt-5 border-t-2 border-[var(--border)] space-y-4">
+                <h3 className="text-xl font-extrabold text-[var(--ink)]">Case Encounters</h3>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <select
+                    aria-label="Encounter mode"
+                    value={encMode}
+                    onChange={(e) => setEncMode(e.target.value)}
+                    className="min-h-[48px] text-base px-3.5 py-2.5 rounded-xl border-2 bg-white"
+                  >
                     <option value="IN_PERSON">In-Person Session</option>
                     <option value="VENT_FOLLOWUP">Vent Space Follow-Up</option>
                     <option value="PARENT_CONFERENCE">Parent Conference</option>
@@ -1040,25 +1644,39 @@ export function CounselorPortal({ user, onSuccess, onError }: CounselorPortalPro
                   </select>
                   <input
                     type="text"
+                    aria-label="Encounter summary notes"
                     value={encNotes}
                     onChange={(e) => setEncNotes(e.target.value)}
                     placeholder="Encounter summary..."
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200"
+                    className="flex-1 min-h-[48px] text-base px-4 py-2.5 rounded-xl border-2 bg-white"
                   />
                   <button
                     type="button"
                     onClick={() => void handleAddEncounter(editingCase.id)}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer"
+                    className="duo-btn duo-btn-maroon min-h-[48px] px-5 py-2.5 text-base font-extrabold shrink-0"
                   >
                     Add Encounter
                   </button>
                 </div>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {(editingCase.encounters || []).map((enc) => (
-                    <div key={enc.id} className="bg-slate-50 border border-slate-100 rounded p-2">
-                      <strong>{enc.mode}</strong> · {new Date(enc.encounter_date).toLocaleDateString()} — {enc.notes}
-                    </div>
-                  ))}
+
+                <div className="space-y-2.5 max-h-52 overflow-y-auto pr-1">
+                  {(editingCase.encounters || []).length === 0 ? (
+                    <p className="text-base text-[var(--ink-muted)]">
+                      No session encounters logged yet.
+                    </p>
+                  ) : (
+                    (editingCase.encounters || []).map((enc) => (
+                      <div
+                        key={enc.id}
+                        className="bg-[var(--canvas)] border-2 border-[var(--border)] rounded-2xl p-4 text-[17px]"
+                      >
+                        <strong className="font-extrabold text-[var(--up-maroon)]">
+                          {enc.mode}
+                        </strong>{' '}
+                        · {new Date(enc.encounter_date).toLocaleDateString()} — {enc.notes}
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
