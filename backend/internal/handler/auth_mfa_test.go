@@ -15,6 +15,7 @@ import (
 	"campus-sentinel/backend/internal/middleware"
 	"campus-sentinel/backend/internal/model"
 	"campus-sentinel/backend/internal/service"
+
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/pquerna/otp/totp"
@@ -272,5 +273,37 @@ func TestStudentConsentAndAssentEnforcement(t *testing.T) {
 	r.ServeHTTP(wB, reqBlocked)
 	if wB.Code != http.StatusForbidden {
 		t.Fatalf("expected withdrawn consent to block student 403, got %d", wB.Code)
+	}
+}
+
+func TestRefreshSessionIssuesFreshHydratedJWT(t *testing.T) {
+	r, db := setupHandlerTestRouter(t, nil)
+
+	// 1. Unauthenticated refresh must return 401
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
+	wUnauth := httptest.NewRecorder()
+	r.ServeHTTP(wUnauth, reqUnauth)
+	if wUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", wUnauth.Code)
+	}
+
+	// 2. Authenticated refresh returns fresh token + RBAC-hydrated user
+	adminTok, _ := makeJWT(t, db, "admin@sentinel.edu")
+	reqOk := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
+	reqOk.Header.Set("Authorization", "Bearer "+adminTok)
+	wOk := httptest.NewRecorder()
+	r.ServeHTTP(wOk, reqOk)
+	if wOk.Code != http.StatusOK {
+		t.Fatalf("expected 200 refreshing session, got %d (%s)", wOk.Code, wOk.Body.String())
+	}
+	var resp struct {
+		Token string     `json:"token"`
+		User  model.User `json:"user"`
+	}
+	if err := json.Unmarshal(wOk.Body.Bytes(), &resp); err != nil || resp.Token == "" {
+		t.Fatalf("expected non-empty token from refresh, got %+v err=%v", resp, err)
+	}
+	if resp.User.HierarchyRank != 4 || !resp.User.EffectivePermissions["rbac_manage"] {
+		t.Fatalf("expected hydrated RBAC fields on refreshed user, got %+v", resp.User)
 	}
 }

@@ -33,6 +33,12 @@ import type {
 
 const API_BASE = '/api';
 
+let securityChallengeHandler: (() => void) | null = null;
+
+export function setSecurityChallengeHandler(handler: (() => void) | null) {
+  securityChallengeHandler = handler;
+}
+
 export function getAuthToken(): string | null {
   return localStorage.getItem('token');
 }
@@ -67,11 +73,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
+    if (res.status === 403 && typeof data.error !== 'string') {
+      securityChallengeHandler?.();
+      throw new Error(
+        'Security verification expired while inactive. Please extend or refresh your session.'
+      );
+    }
     const msg =
       typeof data.error === 'string'
         ? data.error
-        : res.status === 403
-        ? `Access blocked (HTTP 403 on ${path}) — ensure your session role is ADMIN and backend/WAF allows this route.`
         : `Request failed (HTTP ${res.status} on ${path})`;
     throw new Error(msg);
   }
@@ -126,6 +136,7 @@ export const api = {
         body: JSON.stringify({ email }),
       }),
     getMe: () => request<{ user: User }>('/auth/me'),
+    refreshSession: () => request<{ token: string; user: User }>('/auth/refresh', { method: 'POST' }),
     updateProfile: (payload: { first_name: string; last_name: string; avatar_url?: string; phone_number?: string; bio?: string }) =>
       request<{ user: User }>('/auth/profile', { method: 'PUT', body: JSON.stringify(payload) }),
     acceptDisclosure: (key: string) =>

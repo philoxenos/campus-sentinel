@@ -31,6 +31,7 @@ func BuildRouter() *gin.Engine {
 	auth.Use(middleware.AuthMiddleware())
 	{
 		auth.GET("/auth/me", GetMe)
+		auth.POST("/auth/refresh", RefreshSession)
 		auth.PUT("/auth/profile", UpdateProfile)
 		auth.POST("/auth/disclosures/accept", AcceptDisclosure)
 		auth.POST("/auth/demo-switch", middleware.RequirePermission("admin_users"), DemoSwitchUser)

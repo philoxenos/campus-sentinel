@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConsentRecord, ModuleKey, User } from './types';
-import { api, getAuthToken, removeAuthToken, setAuthToken } from './services/api';
+import { api, getAuthToken, removeAuthToken, setAuthToken, setSecurityChallengeHandler } from './services/api';
 import { SettingsProvider, useSettings } from './contexts/SettingsContext';
 import { getDefaultModuleForUser, hasModuleAccess } from './config/modules';
 import { ToastContainer, type ToastMessage } from './components/Toast';
@@ -9,6 +9,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { PrivacyGateModal } from './components/PrivacyGateModal';
 import { DailyWidgetBanner } from './components/DailyWidgetBanner';
 import { SafetyHotlinesModal } from './components/SafetyHotlinesModal';
+import { SessionTimeoutModal, type SessionModalMode } from './components/SessionTimeoutModal';
 import { ReportsPanel } from './components/ReportsPanel';
 import { PermissionMatrixPanel } from './components/PermissionMatrixPanel';
 import { LoginPage } from './pages/LoginPage';
@@ -20,6 +21,7 @@ import { PrincipalPortal } from './pages/PrincipalPortal';
 import { AdminPortal } from './pages/AdminPortal';
 
 const COMFORT_XL_STORAGE_KEY = 'campus_sentinel_comfort_xl';
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes of inactivity before prompting Extend / Log Out
 
 class PortalErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -85,8 +87,11 @@ function SentinelShell() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [dailyWidgetOpen, setDailyWidgetOpen] = useState(false);
   const [hotlinesOpen, setHotlinesOpen] = useState(false);
+  const [sessionModalMode, setSessionModalMode] = useState<SessionModalMode | null>(null);
+  const [extendingSession, setExtendingSession] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const timersRef = useRef<Record<string, number>>({});
+  const lastActivityRef = useRef<number>(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('comfort-xl', comfortXL);
@@ -172,6 +177,57 @@ function SentinelShell() {
     setSelectedModule({ userId: user.id, role: user.role, key });
   };
 
+  useEffect(() => {
+    if (!user) {
+      setSecurityChallengeHandler(null);
+      return;
+    }
+
+    lastActivityRef.current = Date.now();
+    setSecurityChallengeHandler(() => {
+      setSessionModalMode('CHALLENGE');
+    });
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityRef.current > 4000) {
+        lastActivityRef.current = now;
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart',
+    ];
+    events.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const idleElapsed = Date.now() - lastActivityRef.current;
+        if (idleElapsed >= IDLE_TIMEOUT_MS) {
+          setSessionModalMode((prev) => prev || 'IDLE');
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const idleInterval = window.setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= IDLE_TIMEOUT_MS) {
+        setSessionModalMode((prev) => prev || 'IDLE');
+      }
+    }, 15000);
+
+    return () => {
+      setSecurityChallengeHandler(null);
+      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(idleInterval);
+    };
+  }, [user]);
+
   const handleLogout = () => {
     removeAuthToken();
     setUser(null);
@@ -179,6 +235,27 @@ function SentinelShell() {
     setProfileModalOpen(false);
     setDailyWidgetOpen(false);
     setHotlinesOpen(false);
+    setSessionModalMode(null);
+  };
+
+  const handleExtendSession = async () => {
+    if (sessionModalMode === 'CHALLENGE') {
+      window.location.reload();
+      return;
+    }
+    setExtendingSession(true);
+    try {
+      const res = await api.auth.refreshSession();
+      setAuthToken(res.token);
+      setUser(res.user);
+      lastActivityRef.current = Date.now();
+      setSessionModalMode(null);
+      addToast('success', 'Session extended cleanly.');
+    } catch {
+      setSessionModalMode('CHALLENGE');
+    } finally {
+      setExtendingSession(false);
+    }
   };
 
   const handleDemoSwitch = async (email: string) => {
@@ -404,6 +481,13 @@ function SentinelShell() {
           <SafetyHotlinesModal
             open={hotlinesOpen}
             onClose={() => setHotlinesOpen(false)}
+          />
+
+          <SessionTimeoutModal
+            mode={sessionModalMode}
+            extending={extendingSession}
+            onExtend={() => void handleExtendSession()}
+            onLogout={handleLogout}
           />
         </>
       )}

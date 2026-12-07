@@ -281,6 +281,22 @@ func GetMe(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user": full})
 }
 
+func RefreshSession(c *gin.Context) {
+	u, _ := getCurrentUser(c)
+	var full model.User
+	if err := database.DB.Preload("StudentProfile.Class").Preload("ConsentRecord").First(&full, u.ID).Error; err != nil || !full.IsActive {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Account unavailable"})
+		return
+	}
+	model.HydrateUserRBAC(&full, database.GetBootstrapSuperAdminEmail())
+	tok, err := middleware.GenerateJWT(full)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed extending session"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token": tok, "user": full})
+}
+
 func UpdateProfile(c *gin.Context) {
 	u, _ := getCurrentUser(c)
 	var req struct {
