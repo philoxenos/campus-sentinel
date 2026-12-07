@@ -11,10 +11,10 @@ export const CampusLogo: React.FC<CampusLogoProps> = ({
   className = 'w-10 h-10',
   size,
   animated = true,
-  label = 'University of the Philippines Official Seal',
+  label = 'University of the Philippines Integrated School Logo',
 }) => {
   const combinedClassName = [
-    'relative inline-flex items-center justify-center rounded-full bg-white p-[2px] ring-2 ring-[var(--up-gold)] shadow-md overflow-hidden select-none shrink-0',
+    'relative inline-flex items-center justify-center rounded-full bg-white p-[3px] ring-2 ring-[var(--up-gold)] shadow-md overflow-hidden select-none shrink-0',
     animated ? 'campus-logo-animated' : '',
     className,
   ]
@@ -29,10 +29,10 @@ export const CampusLogo: React.FC<CampusLogoProps> = ({
       aria-label={label}
     >
       <img
-        src="/up-seal.jpg"
+        src="/upis-logo.jpg"
         alt={label}
         draggable={false}
-        className="w-full h-full rounded-full object-cover scale-[1.07]"
+        className="w-full h-full rounded-full object-cover"
       />
     </span>
   );
