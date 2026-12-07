@@ -14,7 +14,7 @@ export const CampusLogo: React.FC<CampusLogoProps> = ({
   label = 'University of the Philippines Integrated School Logo',
 }) => {
   const combinedClassName = [
-    'relative inline-flex items-center justify-center rounded-full bg-white p-[3px] ring-2 ring-[var(--up-gold)] shadow-md overflow-hidden select-none shrink-0',
+    'relative inline-flex items-center justify-center rounded-full bg-white ring-2 ring-[var(--up-gold)] shadow-md overflow-hidden select-none shrink-0',
     animated ? 'campus-logo-animated' : '',
     className,
   ]
@@ -32,7 +32,7 @@ export const CampusLogo: React.FC<CampusLogoProps> = ({
         src="/upis-logo.jpg"
         alt={label}
         draggable={false}
-        className="w-full h-full rounded-full object-cover"
+        className="w-full h-full rounded-full object-cover object-center scale-[1.28]"
       />
     </span>
   );
